@@ -1,0 +1,78 @@
+# Experimental Linux ZLUDA compatibility
+
+This branch is a compatibility investigation, not a supported GUI backend yet.
+The current GUI is Avalonia/.NET and its native CLI uses libaji/TensorRT 11
+(CUDA 13), rather than the Python/PyTorch backend in GUI 1.x. ZLUDA implements
+CUDA APIs, not a general replacement for TensorRT. No existing inference
+libraries, system files, installers, or Windows settings are modified.
+
+## First test: ONNX Runtime CUDA with ZLUDA
+
+Use a Linux x86-64 AMD GPU supported by your selected ROCm and ZLUDA releases.
+Verify that ROCm can see your GPU (rocminfo). Download a Linux build from
+https://github.com/vosen/ZLUDA/releases and unpack it in a user-owned directory.
+Use the ROCm version required by that build, not the Windows HIP SDK from older
+instructions. The directory must contain a working libcuda.so.1.
+
+In a dedicated Python 3.11 virtual environment:
+
+~~~sh
+python3.11 -m venv .venv-zluda
+source .venv-zluda/bin/activate
+python -m pip install numpy onnx 'onnxruntime-gpu==1.20.1'
+~~~
+
+ORT 1.20.1 is a starting candidate for CUDA 12/cuDNN 9, not a verified
+ZLUDA compatibility pin. Supply compatible runtime libraries and matching
+SONAMEs as required by the selected ZLUDA build and ORT; the Python wheel
+alone does not supply all of them. See
+https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html
+and https://vosen.github.io/ZLUDA/. Do not install the CPU-only ORT wheel in
+the same environment. Do not replace system libraries or rename arbitrary
+versions to force ABI compatibility.
+
+~~~sh
+python tools/zluda/probe.py --zluda-dir "$HOME/zluda"
+~~~
+
+For ROCm/runtime libraries outside the loader's normal search path, add
+--runtime-dir /path/to/lib (repeatable). The child process prepends ZLUDA to
+LD_LIBRARY_PATH without changing system settings. If required by your ZLUDA
+build, --audit-library /path/to/zluda_ld.so enables its Linux loader audit
+mechanism explicitly; consult that build's instructions for the actual filename.
+
+After the synthetic convolution passes, try a real MangaJaNai ONNX model:
+
+~~~sh
+python tools/zluda/probe.py --zluda-dir "$HOME/zluda" \
+  --model /path/to/model.onnx --size 64
+~~~
+
+Start with an FP32 or FP16 RGB NCHW model, preferably ESRGAN, and use a size
+compatible with the model's constraints. The probe uses deterministic random
+input, not image files, and runs twice. It does not upscale archives or save
+images. It checks the CUDA driver mapping from /proc/self/maps, device
+initialization, CUDA EP initialization, actual profiled node execution and
+finite outputs; the synthetic Conv also checks numerical correctness.
+For real models finite output alone does not establish numerical equivalence.
+
+By default CPU EP fallback is disabled; some real ONNX models legitimately
+require CPU shape operations, so --allow-cpu-nodes is an explicit diagnostic
+option. Mixed execution is reported separately and never silently called
+GPU-only. If initialization fails, keep the error message and versions of
+ROCm, ZLUDA and ORT. Do not interpret successful device enumeration alone
+as proof of inference.
+
+## Integration after hardware validation
+
+- Add a separate ZLUDA inference backend, preserving the existing Windows and
+  NVIDIA paths. Do not route it through TensorRT automatically.
+- Preserve the GUI's CLI contract: --list-devices, --model-info, --settings,
+  device IDs, progress, cancellation, image/archive processing and workflows.
+- Validate model precision, tiling, color handling and output against the
+  existing backend. A passing single model is not full GUI compatibility.
+- Adapt component setup/updater so AMD Linux users are not required to install
+  NVIDIA-only packs. Keep runtime installation local and opt-in.
+
+A native ROCm backend may be considered separately if CUDA translation cannot
+execute the necessary operators, but that is not ZLUDA compatibility.
