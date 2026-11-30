@@ -163,4 +163,21 @@ Before implementing the new ABI, native_probe.cpp tests ORT's C++ interface
 without Python. export_split_model.py exports the existing rewrite to a new
 ONNX file. Use the official ORT 1.19.2 GPU C++ SDK, check ldd dependencies
 against the working ZLUDA/ROCm paths, and inspect the native profile to
-confirm CUDA nodes. The native probe is not compiled or GPU-tested yet.
+confirm CUDA nodes. The native probe has since completed the hardware test below.
+
+## Native C++ inference milestone
+
+The ONNX Runtime 1.19.2 Linux GPU NuGet package supplied C++ headers under
+buildTransitive/native/include and libraries under runtimes/linux-x64/native.
+Its libonnxruntime.so has SONAME libonnxruntime.so.1 (local symlink required).
+The CUDA provider resolved its dependencies with the existing ROCm/ZLUDA
+paths. With both preload shims and the exported split model, native_probe
+completed two FP16 64x64 -> 128x128 runs in 2.21017 and 0.0672083 s.
+Both runs returned finite, bit-identical outputs. Profile file generated;
+provider counts not yet independently inspected. Use inspect_profile.py
+PROFILE --expect-conv 702 to verify the two runs' convolution placement and
+review CPU node tensor shapes. The native test uses different synthetic input
+from the earlier Python comparison. Python is still used for model export
+and diagnostic profile inspection, not native inference. The full libaji
+backend, native model rewrite, tiling, VRAM reporting and CLI integration
+remain pending.
