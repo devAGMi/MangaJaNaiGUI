@@ -525,3 +525,21 @@ optional; CPU FP16 support may be incomplete. No claim of GPU-only probe
 placement. Scripts and C++ changes source-reviewed, not executed here.
 Normal backend behavior unchanged; retain finite-output guard. Test M256
 first on original model dump. Main untouched.
+
+## FDAT nonfinite boundary: spatial pooling
+
+Exact native FDAT M graph, CUDA EP zero tile256: output entirely nonfinite.
+Trace reports candidate_boundary node 295, /groups/groups.0/blocks.2/inter/cg/cg.0/GlobalAveragePool,
+rewritten ReduceMean. Input [1,120,256,256] FP16 all finite, maxabs 2.484375;
+output [1,120,1,1] FP16 has 1/120 nonfinite and remaining maxabs 0.
+Downstream channel gating propagates invalid values. Subgraph probe is a
+candidate, not a proof of kernel internals. Spatial count 65536 exceeds
+FP16 max finite 65504; accumulation/divisor overflow plausible, but XL128
+failure not yet localized. Added --fp32 option to export_pool_mean.py:
+rewrite original GlobalAveragePool with inferred dtype/rank, Cast FP16 to
+FP32, spatial ReduceMean, Cast back; FP32 pools unchanged. No L2 changes.
+New probe_pool_precision.py compares isolated FP16 and promoted pooling
+on tiles64/128/256 against NumPy reference (CUDA EP enabled, CPU fallback
+for unsupported ops possible). Not run here. Test original FDAT M/XL
+with pool-only diagnostic exports; native code unchanged, no rebuild.
+If successful validate profile and real images before native integration.
