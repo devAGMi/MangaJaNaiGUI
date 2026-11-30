@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Diagnostic ONNX lowering for DAT2 FP32 norms and FDAT non-overlapping deconvolutions."""
+"""Diagnostic ONNX lowering for DAT2 FP32 norms and FDAT non-overlapping and 4x4/stride-2 deconvolutions."""
 import argparse
 from collections import Counter
 from pathlib import Path
@@ -108,23 +108,45 @@ def rewrite(model, mode):
             if set(attrs) - allowed or w.ndim != 4 or w.dtype not in (np.float16, np.float32):
                 raise ValueError(f"unsupported ConvTranspose schema: {n.name}")
             cin, cout, kh, kw = w.shape
-            if not (kh == kw and kh >= 2 and list(attrs.get("kernel_shape", [kh, kw])) == [kh, kw]
-                    and list(attrs.get("strides", [1, 1])) == [kh, kw]
+            stride = list(attrs.get("strides", [1, 1]))
+            pads = list(attrs.get("pads", [0, 0, 0, 0]))
+            if not (kh == kw and kh >= 2 and cin > 0 and cout > 0
+                    and list(attrs.get("kernel_shape", [kh, kw])) == [kh, kw]
                     and list(attrs.get("dilations", [1, 1])) == [1, 1]
-                    and list(attrs.get("pads", [0, 0, 0, 0])) == [0, 0, 0, 0]
                     and list(attrs.get("output_padding", [0, 0])) == [0, 0]
                     and attrs.get("auto_pad", b"NOTSET") in (b"NOTSET", b"VALID")
                     and attrs.get("group", 1) == 1):
-                raise ValueError(f"ConvTranspose does not meet nonoverlap conditions: {n.name}")
+                raise ValueError(f"unsupported ConvTranspose parameters: {n.name}")
             base = y + "_zluda_subpixel"
-            # IOHW -> O,H,W,I -> (O*H*W),I,1,1, channel-major CRD.
-            weights = w.transpose(1, 2, 3, 0).reshape(cout * kh * kw, cin, 1, 1)
+            if stride == [kh, kw] and pads == [0, 0, 0, 0]:
+                # IOHW -> O,H,W,I -> (O*H*W),I,1,1, channel-major CRD.
+                block = kh
+                weights = w.transpose(1, 2, 3, 0).reshape(cout * block**2, cin, 1, 1)
+                conv_attrs = {"kernel_shape": [1, 1]}
+            elif (kh == 4 and stride == [2, 2] and pads == [1, 1, 1, 1]
+                  and attrs.get("auto_pad", b"NOTSET") == b"NOTSET"):
+                # Output y[2*i+r,2*j+s] uses source x[i+a,j+b]
+                # and IOHW weight index (r+1-2*a,s+1-2*b).
+                # Encode four spatial phases in a common 3x3 cross-correlation.
+                # Out-of-range taps are exactly zero, and padding is symmetric.
+                block = 2
+                weights = np.zeros((cout * 4, cin, 3, 3), dtype=w.dtype)
+                for r in range(2):
+                    for s in range(2):
+                        for j in range(3):
+                            for k in range(3):
+                                u, v = r + 1 - 2*(j-1), s + 1 - 2*(k-1)
+                                if 0 <= u < 4 and 0 <= v < 4:
+                                    weights[r*2+s::4, :, j, k] = w[:, :, u, v].T
+                conv_attrs = {"kernel_shape": [3, 3], "pads": [1, 1, 1, 1]}
+            else:
+                raise ValueError(f"unsupported ConvTranspose overlap/padding: {n.name}")
             wi = tensor(base + "_weight", np.ascontiguousarray(weights))
             expanded = fresh(base + "_expanded")
-            add("Conv", [x, wi], expanded, kernel_shape=[1, 1])
+            add("Conv", [x, wi], expanded, **conv_attrs)
             has_bias = len(n.input) == 3 and bool(n.input[2])
             shuffled = fresh(base + "_shuffled") if has_bias else y
-            add("DepthToSpace", [expanded], shuffled, blocksize=kh, mode="CRD")
+            add("DepthToSpace", [expanded], shuffled, blocksize=block, mode="CRD")
             if has_bias:
                 b = static(n.input[2])
                 if b.shape != (cout,) or b.dtype != w.dtype:

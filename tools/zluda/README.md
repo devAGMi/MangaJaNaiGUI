@@ -402,3 +402,19 @@ CPU FP32 parity across supported opsets/axes and rectangular deconvolution
 inputs with/without bias. These scripts are source-reviewed, not executed
 here; run tests in .venv-export before using actual models. FP16 rounding,
 GPU placement and later operator support remain unverified.
+
+## FDAT overlapping transposed convolution
+
+Actual FDAT M first ConvTranspose weight=(120,120,4,4) FP16, stride=2,
+pads=[1,1,1,1], dilation=1, group=1, NOTSET. Previous non-overlap lowering
+correctly rejected it. Added a specific overlapping 4x4/stride-2/pad-1
+lowering to 3x3 Conv with 4*cout output channels, padding=1, CRD DepthToSpace
+block=2 and optional broadcast bias. Phase weights are copied without
+changing dtype; out-of-range taps are zero. Other schemas still reject.
+Synthetic PyTorch CPU validation of equivalent weight mapping (3 input,
+5 output channels; 1x1, 5x7, 13x9 inputs, with/without bias) passed:
+FP32 max error <=1.91e-6; FP16 max error <=0.0078125 (rounding).
+Added six ONNX CPU parity cases; these tests and actual FDAT model have
+not yet been executed here. Dense 3x3 kernels contain zero taps and may be
+slower or use more memory than native deconvolution. No native code changes.
+DAT2 mean-norm diagnostic result not yet reported.

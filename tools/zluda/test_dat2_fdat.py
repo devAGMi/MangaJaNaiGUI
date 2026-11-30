@@ -59,5 +59,26 @@ class Parity(unittest.TestCase):
                     self.assertEqual(rewrite(m, "convtranspose")["ConvTranspose"], 1)
                     np.testing.assert_allclose(run(m, x), expected, rtol=1e-5, atol=2e-6)
 
+    def test_overlapping_convtranspose(self):
+        rng = np.random.default_rng(31)
+        for h, width in ((1, 1), (5, 7), (13, 9)):
+            for bias in (False, True):
+                with self.subTest(h=h, width=width, bias=bias):
+                    x = rng.normal(size=(1, 3, h, width)).astype(np.float32)
+                    w = rng.normal(size=(3, 5, 4, 4)).astype(np.float32)
+                    init = [numpy_helper.from_array(w, "w")]
+                    ins = ["x", "w"]
+                    if bias:
+                        init.append(numpy_helper.from_array(rng.normal(size=5).astype(np.float32), "b"))
+                        ins.append("b")
+                    n = helper.make_node("ConvTranspose", ins, ["y"], strides=[2, 2],
+                                         kernel_shape=[4, 4], pads=[1, 1, 1, 1])
+                    g = helper.make_graph([n], "overlap", [helper.make_tensor_value_info("x", TensorProto.FLOAT, list(x.shape))],
+                                          [helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 5, 2*h, 2*width])], initializer=init)
+                    m = helper.make_model(g, opset_imports=[helper.make_opsetid("", 17)], ir_version=9)
+                    expected = run(m, x)
+                    self.assertEqual(rewrite(m, "convtranspose")["ConvTranspose"], 1)
+                    np.testing.assert_allclose(run(m, x), expected, rtol=1e-5, atol=5e-6)
+
 if __name__ == "__main__":
     unittest.main()
