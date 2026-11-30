@@ -160,9 +160,9 @@ extern "C" AJI_IMG_EXPORT aji_img_model* aji_img_load(aji_img_ctx* c,const aji_i
         opts.AppendExecutionProvider_CUDA(cuda);
         m->profiling=std::getenv("AJI_ZLUDA_PROFILE")!=nullptr;
         if(m->profiling) opts.EnableProfiling("aji-zluda-profile");
-        int rewritten=0,pools=0;
-        auto model_bytes=rewrite_onnx(p->onnx_path,rewritten,pools);
-        std::fprintf(stderr,"[AJI-ZLUDA] conv_bias_rewritten=%d global_average_pool_rewritten=%d\n",rewritten,pools);
+        int rewritten=0,pools=0,norms=0;
+        auto model_bytes=rewrite_onnx(p->onnx_path,rewritten,pools,norms);
+        std::fprintf(stderr,"[AJI-ZLUDA] conv_bias_rewritten=%d global_average_pool_rewritten=%d reduce_l2_rewritten=%d\n",rewritten,pools,norms);
         m->session=Ort::Session(c->env,model_bytes.data(),model_bytes.size(),opts);
         if(m->session.GetInputCount()!=1 || m->session.GetOutputCount()!=1)
             throw std::runtime_error("expected one input and output");

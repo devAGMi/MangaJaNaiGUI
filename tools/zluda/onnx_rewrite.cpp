@@ -17,9 +17,10 @@ void embedded(const onnx::TensorProto& t) {
             "external tensor data is not supported by the in-memory rewrite");
 }
 }
-std::string rewrite_onnx(const char* path,int& rewritten,int& pools) {
+std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms) {
     rewritten=0;
     pools=0;
+    norms=0;
     std::ifstream file(path,std::ios::binary);
     require(bool(file),"cannot open ONNX model");
     onnx::ModelProto model;
@@ -101,6 +102,52 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools) {
         return rank;
     };
     for(const auto& n:old) {
+        if(n.op_type()=="ReduceL2" && (n.domain().empty() || n.domain()=="ai.onnx")) {
+            // Match the ONNX mathematical definition. Keep original axes and
+            // keepdims/noop semantics; ReduceSum switched to input axes at 13,
+            // whereas ReduceL2 switched at 18.
+            require(n.input_size()>=1 && n.input_size()<=(opset_version>=18?2:1)
+                    && n.output_size()==1 && !n.input(0).empty() && !n.output(0).empty(),
+                    "unsupported ReduceL2 arity");
+            const onnx::AttributeProto* axes=nullptr;
+            for(const auto& attr:n.attribute()) {
+                if(attr.name()=="axes" && opset_version<18) {
+                    require(!axes && attr.type()==onnx::AttributeProto::INTS,"invalid ReduceL2 axes");
+                    axes=&attr;
+                } else {
+                    require((attr.name()=="keepdims" ||
+                            (opset_version>=18 && attr.name()=="noop_with_empty_axes"))
+                            && attr.type()==onnx::AttributeProto::INT,
+                            "unsupported ReduceL2 attribute");
+                }
+            }
+            const auto square=fresh(n.output(0)+"_zluda_square");
+            const auto summed=fresh(n.output(0)+"_zluda_sum");
+            auto* mul=g->add_node();
+            mul->set_op_type("Mul"); mul->set_name(fresh(square+"_node"));
+            mul->add_input(n.input(0)); mul->add_input(n.input(0)); mul->add_output(square);
+            auto* sum=g->add_node();
+            sum->CopyFrom(n); sum->set_op_type("ReduceSum");
+            sum->set_name(fresh(summed+"_node")); sum->set_input(0,square); sum->set_output(0,summed);
+            if(opset_version>=13 && opset_version<18 && axes) {
+                sum->clear_attribute();
+                for(const auto& attr:n.attribute())
+                    if(attr.name()!="axes") sum->add_attribute()->CopyFrom(attr);
+                if(axes->ints_size()>0) {
+                    auto axes_name=fresh(n.output(0)+"_zluda_l2_axes");
+                    auto* t=g->add_initializer();
+                    t->set_name(axes_name); t->set_data_type(onnx::TensorProto::INT64);
+                    t->add_dims(axes->ints_size());
+                    for(auto v:axes->ints()) t->add_int64_data(v);
+                    sum->add_input(axes_name);
+                }
+            }
+            auto* root=g->add_node();
+            root->set_op_type("Sqrt"); root->set_name(fresh(n.output(0)+"_zluda_sqrt"));
+            root->add_input(summed); root->add_output(n.output(0));
+            ++norms;
+            continue;
+        }
         if(n.op_type()=="GlobalAveragePool" && (n.domain().empty() || n.domain()=="ai.onnx")) {
             require(n.input_size()==1 && n.output_size()==1 && n.attribute_size()==0,
                     "unsupported GlobalAveragePool schema");

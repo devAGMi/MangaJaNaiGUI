@@ -366,3 +366,17 @@ assumed, as in the existing image inference path. Native fallback not yet
 compiled or GPU-tested; shape operators or later DAT2 nodes may expose
 additional issues. Test both original DAT2 models and HAT regression.
 Only three FP32 results received; check extracted FP16 filenames separately.
+
+## DAT2 pooling validated; ReduceL2 diagnostic lowering
+
+Both DAT2 FP32 variants now pass native graph rewrite (228 Conv biases,
+36 GlobalAveragePool nodes) and fail at /layers.0/blocks.1/attn/ReduceL2
+with cudnnCreateReduceTensorDescriptor returning NOT_SUPPORTED (3000).
+Native lowering now expands ReduceL2 to Mul(x,x), ReduceSum, Sqrt, preserving
+axes, keepdims, and noop_with_empty_axes; handles the ReduceSum axes input
+change at opset 13 vs ReduceL2 at 18. Intended for floating-point inference;
+rounding and overflow behavior may differ from fused L2. ReduceSum may still
+select a cuDNN kernel; no GPU validation of this change yet. New counter
+reduce_l2_rewritten. Rebuild only native backend; test DAT2 and regress HAT.
+User inventory also contains four 4x FDAT FP16 models (M/XL, denoise/detail)
+not yet benchmarked, and no 2x IllustrationJaNai models in reported list.
