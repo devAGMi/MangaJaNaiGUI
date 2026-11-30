@@ -3,6 +3,8 @@
 #include <onnxruntime_cxx_api.h>
 #include <chrono>
 #include <cstdint>
+#include <string>
+#include <limits>
 #include <iostream>
 #include <stdexcept>
 #include <vector>
@@ -21,13 +23,13 @@ int main(int argc, char** argv) {
         OrtCUDAProviderOptions cuda{};
         cuda.device_id = 0;
         cuda.cudnn_conv_algo_search = OrtCudnnConvAlgoSearchHeuristic;
-        cuda.gpu_mem_limit = SIZE_MAX;
+        cuda.gpu_mem_limit = std::numeric_limits<size_t>::max();
         cuda.do_copy_in_default_stream = 1;
         options.AppendExecutionProvider_CUDA(cuda);
         Ort::Session session(env, argv[1], options);
         if (session.GetInputCount() != 1 || session.GetOutputCount() != 1)
             throw std::runtime_error("expected one input and output");
-        auto in_type = session.GetInputTypeInfo();
+        auto in_type = session.GetInputTypeInfo(0);
         auto in_info = in_type.GetTensorTypeAndShapeInfo();
         auto dims = in_info.GetShape();
         std::array<int64_t,4> shape{1,3,size,size};
