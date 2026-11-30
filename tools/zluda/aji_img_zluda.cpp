@@ -1,6 +1,7 @@
 // Experimental still-image ABI backend. Build against animejanai-inference v0.33.0.
-// Serial diagnostic, pre-split ONNX models only. Not yet wired into the dispatcher.
+// Serial diagnostic, embedded ONNX models. Not yet wired into the dispatcher.
 #include "aji_image.h"
+#include "onnx_rewrite.h"
 #include "core/tiling.h"
 #include "core/half.h"
 #include <onnxruntime_cxx_api.h>
@@ -159,7 +160,10 @@ extern "C" AJI_IMG_EXPORT aji_img_model* aji_img_load(aji_img_ctx* c,const aji_i
         opts.AppendExecutionProvider_CUDA(cuda);
         m->profiling=std::getenv("AJI_ZLUDA_PROFILE")!=nullptr;
         if(m->profiling) opts.EnableProfiling("aji-zluda-profile");
-        m->session=Ort::Session(c->env,p->onnx_path,opts);
+        int rewritten=0;
+        auto model_bytes=rewrite_conv_bias(p->onnx_path,rewritten);
+        std::fprintf(stderr,"[AJI-ZLUDA] conv_bias_rewritten=%d\n",rewritten);
+        m->session=Ort::Session(c->env,model_bytes.data(),model_bytes.size(),opts);
         if(m->session.GetInputCount()!=1 || m->session.GetOutputCount()!=1)
             throw std::runtime_error("expected one input and output");
         Ort::AllocatorWithDefaultOptions alloc;

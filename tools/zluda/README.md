@@ -219,3 +219,22 @@ No per-model allocation estimates or device reset yet. The smoke test
 accepts an optional tile size 64..512 and prints memory before load, after
 load, after upscale and after release. New code is not hardware-tested.
 Do not use zeroed model memory fields for automatic tile sizing.
+
+## VRAM test and native ONNX rewrite
+
+All four direct ABI smoke tests passed (64/128/256/512 tiles). Observed extra
+VRAM after model load and discovery: 358/486/1062/3300 MiB respectively.
+Residual above baseline after release: 34/48/20/32 MiB. These are global
+snapshots, not peak or per-model allocation measurements. Fixed tile 512
+with overlap 128 is a candidate for this 2x FP16 model on RX 5700 XT.
+
+The backend now uses the official ONNX 1.16.2 protobuf schema (onnx.proto)
+and C++ protobuf to split top-level constant Conv bias in memory, preserving
+other fields. No Python export required at runtime. Supports embedded models,
+FP16/FP32 2D Conv with initializer weights/bias, ONNX opset >=7. Rejects
+external data, nested graphs, sparse attributes/initializers and local
+functions/training graphs rather than silently modifying them. Build via
+build_native.sh PATH_TO_ONNX_PROTO (requires protoc, pkg-config, protobuf
+C++ headers/library, and existing AJI_SRC/ORT_INCLUDE/ORT_LIB). New native
+rewrite and build script have not yet been compiled or tested. Compare the
+original model and previously exported split model with the smoke test.
