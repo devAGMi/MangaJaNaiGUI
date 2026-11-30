@@ -317,8 +317,8 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,i
                 if(rank<0 && orank!=ranks.end()) rank=orank->second+static_cast<int>(1-keep);
                 require(rank<0 || (rank>0 && axis>=-rank && axis<rank),"invalid ReduceL2 axis");
                 std::vector<int64_t> perm,inv;
-                if(axis!=-1 && (rank<0 || axis!=rank-1)) {
-                    if(rank<0) throw std::runtime_error("cannot establish ReduceL2 rank for MatMul: "+n.name());
+                const bool dynamic_rank=rank<0 && axis!=-1;
+                if(!dynamic_rank && axis!=-1 && axis!=rank-1) {
                     int64_t ax=axis<0?axis+rank:axis;
                     if(ax!=rank-1) {
                         for(int i=0;i<rank;++i) if(i!=ax) perm.push_back(i);
@@ -347,6 +347,63 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,i
                     auto* a=x->add_attribute(); a->set_name(key); a->set_type(onnx::AttributeProto::INTS);
                     for(auto v:vals) a->add_ints(v);
                 };
+                if(dynamic_rank) {
+                    // Rank-independent reduction of one explicit axis:
+                    // [prefix..., K, suffix...] -> [P,K,S] -> [P,S,K].
+                    // MatMul with [K,1] sums over K; reshape restores the
+                    // original dimension order, including keepdims semantics.
+                    // Products operate only on small INT64 shape vectors.
+                    const auto shape=fresh(base+"_shape"),count=fresh(base+"_count");
+                    const auto index=constant("_index",{axis}),zero=constant("_zero",{0}),
+                        one_dim=constant("_one_dim",{1}),
+                        end=constant("_end",{std::numeric_limits<int64_t>::max()});
+                    node("Shape",{n.input(0)},shape);
+                    // Gather with the original index also validates its range.
+                    attr_int(node("Gather",{shape,index},count),"axis",0);
+                    auto ax=index;
+                    if(axis<0) {
+                        const auto rank_shape=fresh(base+"_rank");
+                        ax=fresh(base+"_axis");
+                        node("Shape",{shape},rank_shape);
+                        node("Add",{rank_shape,index},ax);
+                    }
+                    const auto next=fresh(base+"_axis_next"),
+                        prefix=fresh(base+"_prefix"),suffix=fresh(base+"_suffix");
+                    node("Add",{ax,one_dim},next);
+                    node("Slice",{shape,zero,ax,zero},prefix);
+                    node("Slice",{shape,next,end,zero},suffix);
+                    auto product=[&](const std::string& part,const char* label) {
+                        const auto padded=fresh(base+label+"_padded"),out=fresh(base+label);
+                        // Append one so an empty prefix/suffix has product 1.
+                        attr_int(node("Concat",{part,one_dim},padded),"axis",0);
+                        attr_int(node("ReduceProd",{padded},out),"keepdims",1);
+                        return out;
+                    };
+                    const auto p=product(prefix,"_p"),s=product(suffix,"_s");
+                    const auto packed_shape=fresh(base+"_packed_shape"),
+                        packed=fresh(base+"_packed"),z=fresh(base+"_transposed"),
+                        sq=fresh(base+"_square"),dims=fresh(base+"_dims"),
+                        ones=fresh(base+"_ones"),total=fresh(base+"_sum"),
+                        root=fresh(base+"_root"),target=fresh(base+"_target");
+                    attr_int(node("Concat",{p,count,s},packed_shape),"axis",0);
+                    node("Reshape",{n.input(0),packed_shape},packed);
+                    attr_ints(node("Transpose",{packed},z),"perm",{0,2,1});
+                    node("Mul",{z,z},sq);
+                    attr_int(node("Concat",{count,one_dim},dims),"axis",0);
+                    auto* cos=node("ConstantOfShape",{dims},ones);
+                    auto* val=cos->add_attribute();
+                    val->set_name("value"); val->set_type(onnx::AttributeProto::TENSOR);
+                    auto* one=val->mutable_t(); one->set_data_type(onnx::TensorProto::FLOAT);
+                    one->add_dims(1); one->add_float_data(1.0f);
+                    node("MatMul",{sq,ones},total);
+                    node("Sqrt",{total},root);
+                    if(keep) attr_int(node("Concat",{prefix,one_dim,suffix},target),"axis",0);
+                    else attr_int(node("Concat",{prefix,suffix},target),"axis",0);
+                    node("Reshape",{root,target},n.output(0));
+                    ++norms;
+                    ++matmul_norms;
+                    continue;
+                }
                 auto z=n.input(0);
                 if(!perm.empty()) {
                     z=fresh(base+"_transposed");

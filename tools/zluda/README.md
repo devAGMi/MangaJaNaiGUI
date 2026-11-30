@@ -452,3 +452,21 @@ Original FP16 FDAT ReduceSum path remains unchanged. New log counter
 reduce_l2_matmul_rewritten. Native code not compiled/tested here. Expect
 36 MatMul norms for each original DAT2, 0 for FP16 FDAT; check regressions.
 The reported tests establish execution, not full-image parity or peak VRAM.
+
+## DAT2 dynamic-rank L2 MatMul fallback
+
+Both original DAT2 variants stopped before inference at ReduceL2_1 because
+native static rank inference could not establish the rank for a non-last
+explicit axis. Offline Python MatMul variant already passed. Added native
+runtime shape fallback: slice prefix and suffix around the axis, compute
+products on INT64 shape vectors (append 1 for empty slices), reshape to
+[P,K,S], transpose to [P,S,K], square, MatMul with [K,1] ones, sqrt, reshape
+to original prefix/suffix with optional singleton dimension. Handles positive
+and negative axes, keepdims 0/1; positive tensor dimensions assumed. The
+original Gather validates the axis. Existing known-rank and FP16 paths unchanged.
+Equivalent layout/math tested locally using NumPy FP32 on 48 cases, ranks
+1,2,4,5, every positive/negative axis and both keepdims values; maximum
+absolute error 2.384185791015625e-7 against np.linalg.norm. Native ONNX graph
+not built or GPU-tested here; INT64 ReduceProd shape placement and possible
+new runtime limitations remain to be checked. Rebuild native and test both
+original DAT2 models, then run profile and regress FDAT/HAT.
