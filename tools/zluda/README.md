@@ -588,3 +588,18 @@ repeat/cancel/memory snapshots, retaining output shape checks in backend.
 Smoke output PPM is overwritten in current directory; run in separate
 working directory. Snapshot memory is not peak VRAM. Smoke change not
 compiled/tested here. No GUI or runtime changes in this commit.
+
+## FDAT repeat diagnostic
+
+User reports FDAT M tile256 direct ABI smoke test ends with repeat output
+mismatch. Previous test combined a nonzero return code and byte inequality
+in one message, so cause is not established. Updated smoke only: separate
+inference return codes and backend errors, three runs on same loaded model,
+compare runs 2/3 against run 1 (changed channels/pixels, thresholds >1/4/16,
+max absolute difference, MAE, RMSE, PSNR, max location), save all successful
+outputs, flush stdout. Optional single mode uses exactly one tile, skips
+cancellation; default multi uses prior dimensions and cancellation check.
+No tolerance accepted: nonidentical output still exits 2. Run in distinct
+folders; PPM files are overwritten. No engine changes. Native tool not
+compiled/tested here. Compare single and multi at tile256 before deciding
+whether to instrument raw float inference or tiling. Main untouched.
