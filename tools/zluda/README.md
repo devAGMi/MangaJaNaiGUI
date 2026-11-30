@@ -347,3 +347,8 @@ algorithm before drawing conclusions about PTH parity. CLI v0.9.6 uses
 linear-light Dot Gain resize for grayscale, Lanczos3 for color, and native
 size by default. Explicit single-model chains disable auto levels by default.
 No production compatibility claims for other architectures or HAT tile sizes.
+
+HAT profile inspection: user reports status=native_cuda_profile_confirmed.
+This confirms CUDA nodes present, no CPU Conv and no unexpected providers;
+no expected Conv count specified and individual CPU operators not supplied.
+Do not infer all image operators run on GPU from this status alone.
