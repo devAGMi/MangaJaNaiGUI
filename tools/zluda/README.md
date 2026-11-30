@@ -470,3 +470,18 @@ absolute error 2.384185791015625e-7 against np.linalg.norm. Native ONNX graph
 not built or GPU-tested here; INT64 ReduceProd shape placement and possible
 new runtime limitations remain to be checked. Rebuild native and test both
 original DAT2 models, then run profile and regress FDAT/HAT.
+
+## Native DAT2 validation complete at tile 64
+
+Both original 4x DAT2 FP32 models exit 0 on RX 5700 XT, 64x64 -> 256x256,
+with 228 Conv biases, 36 GlobalAveragePool, 36 ReduceL2 and 36 MatMul norm
+rewrites; no ConvTranspose. Denoise: 4453 ms first, 145.8 ms mean warm,
+6.86 images/s. Detail: 4362 ms first, 146.0 ms mean warm, 6.85 images/s.
+Two timed iterations each. Dynamic-rank lowering works on these models.
+All seven available 4x IllustrationJaNai V3 variants have now passed the
+native benchmark at tile 64 across the development commits. Full-image
+quality, larger tiles, profile checks for DAT2/FDAT, and final combined
+regression remain pending. SPAN and FDAT 2x models not yet tested.
+Next: benchmark representative models across tiles 128/256/512 (stop a
+model on error), run profiles and full images, then integrate GUI/runtime.
+Do not extrapolate tile 64 timings to real pages or claim peak VRAM safety.
