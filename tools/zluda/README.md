@@ -258,3 +258,24 @@ stream and one device; no concurrent use. Build --no-default-features for
 initial CLI test (JXL output unavailable). The patch is pinned and checks
 anchors before writing but has not been applied/compiled on a real checkout.
 No upstream changes or GUI integration yet.
+
+## CLI image test and IllustrationJaNai HAT FP32 limitation
+
+User confirmed the patched CLI successfully upscaled a real manga image.
+Comparison to a separately produced PyTorch JPEG shows a different finish;
+controlled same-input/settings parity is pending. User reports identical
+MD5 for ONNX FP16 and presumed FP32 output; verify the actual weight dtype,
+explicit overwrite, model path and identical processing settings before
+concluding precision is irrelevant.
+
+HAT_L V3detail FP32 failed at /patch_embed/Transpose with CUBLAS status 15
+in cublasTransposeHelper. ZLUDA v7-preview.21 has no cublasSgeam forwarding
+in its implemented list, although rocblas-sys declares rocblas_sgeam.
+patch_zluda_sgeam.py adds the forwarding to a clean checkout of that tag,
+reusing the existing rocBLAS handle, stream and pointer mode; no fake success
+or host fallback. Build only cargo package zluda_blas with ROCm lib path
+provided via RUSTFLAGS=-L native=...; use a separate copy of the released
+ZLUDA runtime with patched libcublas.so aliases, never replace the working
+installation. Confirm ORT imports cublasSgeam before testing. This patch is
+source-reviewed, not yet compiled or GPU-tested. Other HAT operators may
+still require additional support. Main and upstream repositories untouched.
