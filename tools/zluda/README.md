@@ -29,7 +29,9 @@ ORT 1.20.2 failed to load seven auxiliary cuDNN 9 libraries not provided by
 ZLUDA v6. ORT 1.19.2 initialized its CUDA EP on RX 5700 XT with ROCm 7.13.0,
 but the DEFAULT convolution algorithm failed at workspace selection.
 HEURISTIC is now the probe default so ZLUDA can report MIOpen-supported
-algorithms. Actual inference remains unverified. Supply compatible runtime libraries and matching
+algorithms. HEURISTIC advanced past workspace selection but failed at cudnnAddTensor,
+which is not implemented in ZLUDA v6 or v7-preview.21. Actual inference
+remains unverified. Supply compatible runtime libraries and matching
 SONAMEs as required by the selected ZLUDA build and ORT; the Python wheel
 alone does not supply all of them. See
 https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html
@@ -51,6 +53,13 @@ The optional --conv-algo DEFAULT reproduces the fixed-algorithm test;
 --conv-algo HEURISTIC uses cudnnGetConvolutionForwardAlgorithm_v7.
 Pass the installed CUDA runtime, cuRAND and NVRTC library directories with
 --runtime-dir as needed. Do not add native NVIDIA cuDNN to the ZLUDA path.
+
+The synthetic default is now --bias-mode split: Conv without bias followed by
+broadcast Add, with graph optimizations disabled to prevent fusion. Compare
+--bias-mode none (pure Conv) and --bias-mode original (original fused bias).
+For real models, --split-conv-bias rewrites top-level 2D Conv with constant
+bias in memory, preserving the original file. It is experimental and does
+not handle nested subgraphs or dynamic bias. This is not full compatibility.
 
 After the synthetic convolution passes, try a real MangaJaNai ONNX model:
 

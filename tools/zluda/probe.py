@@ -25,6 +25,10 @@ def arguments():
     p.add_argument("--device", type=int, default=0)
     p.add_argument("--conv-algo", choices=("HEURISTIC", "DEFAULT", "EXHAUSTIVE"),
                    default="HEURISTIC", help="cuDNN convolution algorithm selection")
+    p.add_argument("--bias-mode", choices=("split", "none", "original"), default="split",
+                   help="Synthetic Conv bias: split into Add, omit, or keep original")
+    p.add_argument("--split-conv-bias", action="store_true",
+                   help="For a real model, split top-level 2D Conv constant bias into Add in memory")
     p.add_argument("--allow-cpu-nodes", action="store_true",
                    help="Explicit diagnostic mode: report mixed GPU/CPU execution")
     p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
@@ -82,22 +86,80 @@ def driver_probe(driver, index):
     return api
 
 
-def synthetic_model():
+def synthetic_model(bias_mode):
     import numpy as np
     from onnx import TensorProto, helper, numpy_helper
     shape = [1, 3, "height", "width"]
     weights = (np.eye(3, dtype=np.float32) * 2).reshape(3, 3, 1, 1)
     bias = np.full(3, 0.125, dtype=np.float32)
+    conv_inputs = ["input", "weights"] + (["bias"] if bias_mode == "original" else [])
+    conv_output = "conv_output" if bias_mode == "split" else "output"
+    nodes = [helper.make_node("Conv", conv_inputs, [conv_output], kernel_shape=[1, 1])]
+    initializers = [numpy_helper.from_array(weights, "weights")]
+    if bias_mode != "none":
+        initializers.append(numpy_helper.from_array(
+            bias.reshape(1, 3, 1, 1) if bias_mode == "split" else bias, "bias"))
+    if bias_mode == "split":
+        nodes.append(helper.make_node("Add", [conv_output, "bias"], ["output"]))
     graph = helper.make_graph(
-        [helper.make_node("Conv", ["input", "weights", "bias"], ["output"],
-                          kernel_shape=[1, 1])],
+        nodes,
         "zluda_conv_probe",
         [helper.make_tensor_value_info("input", TensorProto.FLOAT, shape)],
         [helper.make_tensor_value_info("output", TensorProto.FLOAT, shape)],
-        [numpy_helper.from_array(weights, "weights"), numpy_helper.from_array(bias, "bias")],
+        initializers,
     )
     return helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)],
                              ir_version=8).SerializeToString()
+
+
+
+def split_conv_bias(path):
+    """Experimental top-level 2D Conv rewrite, preserving original output names."""
+    import onnx
+    from onnx import helper, numpy_helper
+    model = onnx.load(str(path), load_external_data=True)
+    graph = model.graph
+    initializers = {x.name: x for x in graph.initializer}
+    graph_inputs = {x.name for x in graph.input}
+    used = {x.name for x in (*graph.input, *graph.output, *graph.value_info, *graph.initializer)}
+    used.update(name for node in graph.node for name in (*node.input, *node.output))
+    nodes = []
+    rewritten = 0
+
+    def fresh(base):
+        candidate = base
+        i = 0
+        while candidate in used:
+            i += 1
+            candidate = f"{base}_{i}"
+        used.add(candidate)
+        return candidate
+
+    for node in graph.node:
+        if node.op_type != "Conv" or node.domain not in ("", "ai.onnx") or len(node.input) < 3 or not node.input[2]:
+            nodes.append(node)
+            continue
+        weight, bias = (initializers.get(name) for name in node.input[1:3])
+        if (weight is None or len(weight.dims) != 4 or bias is None or
+                len(bias.dims) != 1 or bias.dims[0] != weight.dims[0] or
+                node.input[2] in graph_inputs):
+            raise RuntimeError(f"Cannot safely split nonconstant or non-2D Conv bias: {node.name or node.output[0]}")
+        original_output = node.output[0]
+        conv_output = fresh(original_output + "_zluda_conv")
+        bias_name = fresh(node.input[2] + "_zluda_nchw")
+        bias_array = numpy_helper.to_array(bias).reshape(1, -1, 1, 1)
+        graph.initializer.append(numpy_helper.from_array(bias_array, bias_name))
+        conv = onnx.NodeProto()
+        conv.CopyFrom(node)
+        del conv.input[2:]
+        conv.output[0] = conv_output
+        nodes.extend([conv, helper.make_node("Add", [conv_output, bias_name], [original_output])])
+        rewritten += 1
+    del graph.node[:]
+    graph.node.extend(nodes)
+    onnx.checker.check_model(model)
+    print(f"conv_bias_rewritten={rewritten}", flush=True)
+    return model.SerializeToString()
 
 
 def input_shape(shape, size):
@@ -131,10 +193,20 @@ def worker(args):
     print(f"onnxruntime={ort.__version__} available={ort.get_available_providers()}", flush=True)
     if CUDA not in ort.get_available_providers():
         raise RuntimeError("Install a CUDA-enabled ONNX Runtime build, not the CPU-only package")
-    source = str(args.model.resolve(strict=True)) if args.model else synthetic_model()
+    if args.split_conv_bias and not args.model:
+        raise RuntimeError("--split-conv-bias requires --model")
+    if args.model:
+        path = args.model.resolve(strict=True)
+        source = split_conv_bias(path) if args.split_conv_bias else str(path)
+    else:
+        source = synthetic_model(args.bias_mode)
+        print(f"synthetic_bias_mode={args.bias_mode}", flush=True)
 
     with tempfile.TemporaryDirectory(prefix="mangajanai-zluda-") as tmp:
         options = ort.SessionOptions()
+        if args.split_conv_bias or (not args.model and args.bias_mode == "split"):
+            # ORT graph fusions may otherwise merge Add back into Conv.
+            options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
         options.enable_profiling = True
         options.profile_file_prefix = str(Path(tmp) / "profile")
         if not args.allow_cpu_nodes:
@@ -166,7 +238,8 @@ def worker(args):
                                  for x in result):
                 raise RuntimeError("Inference produced empty, nonnumeric or nonfinite output")
             if not args.model:
-                np.testing.assert_allclose(result[0], data * 2 + 0.125, rtol=1e-5, atol=1e-6)
+                np.testing.assert_allclose(result[0], data * 2 + (0 if args.bias_mode == "none" else 0.125),
+                                           rtol=1e-5, atol=1e-6)
             print(f"run={run+1} seconds={time.perf_counter()-start:.3f} "
                   f"output={[x.shape for x in result]}", flush=True)
         profile = session.end_profiling()
