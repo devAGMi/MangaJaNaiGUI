@@ -142,3 +142,25 @@ model on CPU EP, which may promote FP16 operations internally or reject the
 model. The metrics are diagnostic (raw MAE, max error, RMSE and PSNR with peak
 1), not an automatic quality certification. --save-output preserves raw
 arrays, not clipped images. --image assumes RGB normalized to [0,1].
+
+## Numerical comparison and native transition
+
+RX 5700 XT, FP16 2x model, same 64x64 deterministic input: repeated GPU
+outputs identical; CPU original model comparison MAE 0.0004215612,
+max absolute difference 0.00341796875, RMSE 0.0005850651, PSNR (peak 1)
+64.6559 dB. This validates the tested input, not every image or model.
+Warm runs for 64, 128, 256 and 512 square input tiles: 0.070, 0.099,
+0.275 and 1.075 s. First runs: 0.678, 1.653, 4.904 and 19.177 s.
+No VRAM measurement yet.
+
+libaji v0.33.0 exposes the still-image ABI in include/aji_image.h.
+The native dispatcher (src/aji_img_dispatch.cpp) loads a backend by enum and
+library name. A separate ORT CUDA/ZLUDA backend should preserve the ABI,
+reuse src/core/tiling.cpp and half conversion, and avoid TensorRT.
+DirectML is an ORT-based reference for the host tiling flow, not a Linux backend.
+An experimental Vulkan backend also exists upstream; it is a separate route.
+Before implementing the new ABI, native_probe.cpp tests ORT's C++ interface
+without Python. export_split_model.py exports the existing rewrite to a new
+ONNX file. Use the official ORT 1.19.2 GPU C++ SDK, check ldd dependencies
+against the working ZLUDA/ROCm paths, and inspect the native profile to
+confirm CUDA nodes. The native probe is not compiled or GPU-tested yet.
