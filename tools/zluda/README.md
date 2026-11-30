@@ -435,3 +435,20 @@ conv_transpose_rewritten. Native implementation source-reviewed, not built
 or GPU-tested here. Test original FDAT model before all variants; numerical
 parity and profile still pending. Existing ReduceL2 lowering remains for
 FDAT; DAT2 diagnostic is offline only. Main untouched.
+
+## All original FDAT 4x variants pass; DAT2 MatMul diagnostic passes
+
+User reports 64x64 RGB -> 256x256, two timed runs, all four original FDAT
+FP16 models exit 0, each with 2 ConvTranspose rewrites. M denoise: 1043 ms
+first / 34.1 ms warm; M detail: 1030 / 34.0; XL denoise: 3585 / 144.7;
+XL detail: 2709 / 140.1. M uses 2 bias/12 pool/24 L2; XL 2/36/72.
+DAT2 detail offline MatMul diagnostic: 4415 ms first / 144.5 ms warm.
+Native FP32 single-axis L2 MatMul lowering now added, gated by FP32-only
+floating types visible in graph metadata, constants and explicit casts;
+known tensor type preferred, conservative model-level FP32 inference if
+missing. Last axis can use dynamic shape without rank; other axes require
+known rank. Handles constant INT64 axes and pre-18 attributes, keepdims.
+Original FP16 FDAT ReduceSum path remains unchanged. New log counter
+reduce_l2_matmul_rewritten. Native code not compiled/tested here. Expect
+36 MatMul norms for each original DAT2, 0 for FP16 FDAT; check regressions.
+The reported tests establish execution, not full-image parity or peak VRAM.

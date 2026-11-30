@@ -19,11 +19,12 @@ void embedded(const onnx::TensorProto& t) {
             "external tensor data is not supported by the in-memory rewrite");
 }
 }
-std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,int& deconvs) {
+std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,int& deconvs,int& matmul_norms) {
     rewritten=0;
     pools=0;
     norms=0;
     deconvs=0;
+    matmul_norms=0;
     std::ifstream file(path,std::ios::binary);
     require(bool(file),"cannot open ONNX model");
     onnx::ModelProto model;
@@ -37,9 +38,31 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,i
     auto* g=model.mutable_graph();
     require(g->sparse_initializer_size()==0,"sparse initializers not supported");
     std::set<std::string> used,inputs;
-    std::map<std::string,int> init, ranks, producers;
+    std::map<std::string,int> init, ranks, producers, types;
+    bool fp32_only=true, has_fp32_weights=false;
+    auto observe_dtype=[&](int type) {
+        // Reject non-FP32 floating types, including FLOAT8/BFLOAT16.
+        // Non-float shape/index/bool types may coexist with FP32 activations.
+        switch(type) {
+        case onnx::TensorProto::FLOAT:
+        case onnx::TensorProto::INT8: case onnx::TensorProto::UINT8:
+        case onnx::TensorProto::INT16: case onnx::TensorProto::UINT16:
+        case onnx::TensorProto::INT32: case onnx::TensorProto::UINT32:
+        case onnx::TensorProto::INT64: case onnx::TensorProto::UINT64:
+        case onnx::TensorProto::BOOL: case onnx::TensorProto::STRING:
+            break;
+        default: fp32_only=false; break;
+        }
+    };
     auto record_rank=[&](const onnx::ValueInfoProto& x) {
         used.insert(x.name());
+        if(x.has_type() && x.type().has_tensor_type()) {
+            int type=x.type().tensor_type().elem_type();
+            if(type!=onnx::TensorProto::UNDEFINED) {
+                types[x.name()]=type;
+                observe_dtype(type);
+            }
+        }
         if(x.has_type() && x.type().has_tensor_type() && x.type().tensor_type().has_shape()) {
             int rank=x.type().tensor_type().shape().dim_size();
             auto v=ranks.emplace(x.name(),rank);
@@ -52,6 +75,9 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,i
     for(int i=0;i<g->initializer_size();++i) {
         const auto& x=g->initializer(i);
         embedded(x);
+        observe_dtype(x.data_type());
+        has_fp32_weights |= x.data_type()==onnx::TensorProto::FLOAT;
+        types[x.name()]=x.data_type();
         require(init.emplace(x.name(),i).second,"duplicate initializer");
         used.insert(x.name());
         auto r=ranks.emplace(x.name(),x.dims_size());
@@ -68,8 +94,10 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,i
         for(const auto& a:n.attribute()) {
             require(!a.has_g() && a.graphs_size()==0 && !a.has_sparse_tensor() &&
                     a.sparse_tensors_size()==0,"nested graphs or sparse tensor attributes not supported");
-            if(a.has_t()) embedded(a.t());
-            for(const auto& t:a.tensors()) embedded(t);
+            if(a.has_t()) { embedded(a.t()); observe_dtype(a.t().data_type()); }
+            for(const auto& t:a.tensors()) { embedded(t); observe_dtype(t.data_type()); }
+            if((n.op_type()=="Cast" && a.name()=="to") || a.name()=="dtype")
+                if(a.type()==onnx::AttributeProto::INT) observe_dtype(static_cast<int>(a.i()));
         }
     }
     auto fresh=[&](const std::string& base) {
@@ -95,7 +123,11 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,i
         int rank=-1;
         if(n.op_type()=="Conv" && n.input_size()>=2 && init.count(n.input(1)))
             rank=g->initializer(init.at(n.input(1))).dims_size();
-        else if(unary.count(n.op_type()) && n.input_size()>=1)
+        else if(n.op_type()=="Transpose" && n.input_size()==1) {
+            for(const auto& a:n.attribute())
+                if(a.name()=="perm" && a.type()==onnx::AttributeProto::INTS) rank=a.ints_size();
+            if(rank<0) rank=rank_of(n.input(0),depth+1);
+        } else if(unary.count(n.op_type()) && n.input_size()>=1)
             rank=rank_of(n.input(0),depth+1);
         else if((n.op_type()=="Add" || n.op_type()=="Mul" || n.op_type()=="Sub" || n.op_type()=="Div") && n.input_size()==2) {
             int x=rank_of(n.input(0),depth+1), y=rank_of(n.input(1),depth+1);
@@ -103,6 +135,36 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,i
         }
         if(rank>=0) ranks.emplace(name,rank);
         return rank;
+    };
+    // Read one explicitly constant INT64 axis without guessing its encoding.
+    auto single_axis=[&](const std::string& name,int64_t& value) {
+        if(name.empty() || inputs.count(name)) return false;
+        const onnx::TensorProto* t=nullptr;
+        auto it=init.find(name);
+        if(it!=init.end()) t=&g->initializer(it->second);
+        else {
+            auto pr=producers.find(name);
+            if(pr!=producers.end()) {
+                const auto& n=old.Get(pr->second);
+                if(n.op_type()=="Constant" && (n.domain().empty() || n.domain()=="ai.onnx"))
+                    for(const auto& a:n.attribute()) {
+                        if(a.name()=="value" && a.has_t()) t=&a.t();
+                        if(a.name()=="value_ints" && a.ints_size()==1) { value=a.ints(0); return true; }
+                    }
+            }
+        }
+        if(!t || t->data_type()!=onnx::TensorProto::INT64 || t->dims_size()!=1 ||
+           t->dims(0)!=1 || t->has_segment()) return false;
+        if(t->has_raw_data()) {
+            if(t->raw_data().size()!=8) return false;
+            uint64_t bits=0;
+            for(int i=0;i<8;++i) bits|=static_cast<uint64_t>(static_cast<unsigned char>(t->raw_data()[i]))<<(8*i);
+            std::memcpy(&value,&bits,8);
+            return true;
+        }
+        if(t->int64_data_size()!=1) return false;
+        value=t->int64_data(0);
+        return true;
     };
     for(const auto& n:old) {
         if(n.op_type()=="ConvTranspose" && (n.domain().empty() || n.domain()=="ai.onnx")) {
@@ -235,6 +297,83 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,i
                             && attr.type()==onnx::AttributeProto::INT,
                             "unsupported ReduceL2 attribute");
                 }
+            }
+            // The MatMul workaround was validated on FP32 DAT2; leave the
+            // already working FP16 FDAT reduction path unchanged.
+            auto dtype=types.find(n.input(0));
+            auto odtype=types.find(n.output(0));
+            bool fp32_norm=(dtype!=types.end()?dtype->second==onnx::TensorProto::FLOAT:
+                odtype!=types.end()?odtype->second==onnx::TensorProto::FLOAT:
+                fp32_only && has_fp32_weights);
+            int64_t axis=0,keep=1;
+            for(const auto& a:n.attribute()) if(a.name()=="keepdims") keep=a.i();
+            require(keep==0 || keep==1,"invalid ReduceL2 keepdims");
+            bool explicit_axis=false;
+            if(opset_version>=18 && n.input_size()==2) explicit_axis=single_axis(n.input(1),axis);
+            else if(axes && axes->ints_size()==1) { axis=axes->ints(0); explicit_axis=true; }
+            if(opset_version>=11 && fp32_only && fp32_norm && explicit_axis) {
+                int rank=rank_of(n.input(0),0);
+                auto orank=ranks.find(n.output(0));
+                if(rank<0 && orank!=ranks.end()) rank=orank->second+static_cast<int>(1-keep);
+                require(rank<0 || (rank>0 && axis>=-rank && axis<rank),"invalid ReduceL2 axis");
+                std::vector<int64_t> perm,inv;
+                if(axis!=-1 && (rank<0 || axis!=rank-1)) {
+                    if(rank<0) throw std::runtime_error("cannot establish ReduceL2 rank for MatMul: "+n.name());
+                    int64_t ax=axis<0?axis+rank:axis;
+                    if(ax!=rank-1) {
+                        for(int i=0;i<rank;++i) if(i!=ax) perm.push_back(i);
+                        perm.push_back(ax);
+                        inv.resize(rank);
+                        for(int i=0;i<rank;++i) inv[perm[i]]=i;
+                    }
+                }
+                const auto base=n.output(0)+"_zluda_matmul_l2";
+                auto constant=[&](const std::string& suffix,std::initializer_list<int64_t> vals) {
+                    auto name=fresh(base+suffix);
+                    auto* t=g->add_initializer(); t->set_name(name); t->set_data_type(onnx::TensorProto::INT64);
+                    t->add_dims(static_cast<int64_t>(vals.size()));
+                    for(auto v:vals) t->add_int64_data(v);
+                    return name;
+                };
+                auto node=[&](const char* op,std::initializer_list<std::string> ins,const std::string& out) {
+                    auto* x=g->add_node(); x->set_op_type(op); x->set_name(fresh(out+"_node"));
+                    for(const auto& z:ins) x->add_input(z);
+                    x->add_output(out); return x;
+                };
+                auto attr_int=[](onnx::NodeProto* x,const char* key,int64_t v) {
+                    auto* a=x->add_attribute(); a->set_name(key); a->set_type(onnx::AttributeProto::INT); a->set_i(v);
+                };
+                auto attr_ints=[](onnx::NodeProto* x,const char* key,const std::vector<int64_t>& vals) {
+                    auto* a=x->add_attribute(); a->set_name(key); a->set_type(onnx::AttributeProto::INTS);
+                    for(auto v:vals) a->add_ints(v);
+                };
+                auto z=n.input(0);
+                if(!perm.empty()) {
+                    z=fresh(base+"_transposed");
+                    attr_ints(node("Transpose",{n.input(0)},z),"perm",perm);
+                }
+                const auto sq=fresh(base+"_square"),shape=fresh(base+"_shape"),
+                    count=fresh(base+"_count"),dims=fresh(base+"_dims"),
+                    ones=fresh(base+"_ones"),total=fresh(base+"_sum");
+                const auto idx=constant("_index",{-1}),one_dim=constant("_one_dim",{1});
+                node("Mul",{z,z},sq);
+                node("Shape",{z},shape);
+                attr_int(node("Gather",{shape,idx},count),"axis",0);
+                attr_int(node("Concat",{count,one_dim},dims),"axis",0);
+                auto* cos=node("ConstantOfShape",{dims},ones);
+                auto* val=cos->add_attribute(); val->set_name("value"); val->set_type(onnx::AttributeProto::TENSOR);
+                auto* one=val->mutable_t(); one->set_data_type(onnx::TensorProto::FLOAT);
+                one->add_dims(1); one->add_float_data(1.0f);
+                node("MatMul",{sq,ones},total);
+                const auto root=(!keep || !perm.empty())?fresh(base+"_root"):n.output(0);
+                node("Sqrt",{total},root);
+                if(!keep) {
+                    if(opset_version>=13) node("Squeeze",{root,constant("_squeeze_axes",{-1})},n.output(0));
+                    else attr_ints(node("Squeeze",{root},n.output(0)),"axes",{-1});
+                } else if(!perm.empty()) attr_ints(node("Transpose",{root},n.output(0)),"perm",inv);
+                ++norms;
+                ++matmul_norms;
+                continue;
             }
             const auto square=fresh(n.output(0)+"_zluda_square");
             const auto summed=fresh(n.output(0)+"_zluda_sum");
