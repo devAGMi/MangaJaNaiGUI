@@ -19,11 +19,17 @@ In a dedicated Python 3.11 virtual environment:
 ~~~sh
 python3.11 -m venv .venv-zluda
 source .venv-zluda/bin/activate
-python -m pip install numpy onnx 'onnxruntime-gpu==1.20.1'
+python -m pip install 'numpy<2' onnx 'onnxruntime-gpu==1.19.2' \
+  nvidia-cuda-runtime-cu12==12.4.127 nvidia-curand-cu12==10.3.5.147 \
+  nvidia-cuda-nvrtc-cu12==12.4.127
 ~~~
 
-ORT 1.20.1 is a starting candidate for CUDA 12/cuDNN 9, not a verified
-ZLUDA compatibility pin. Supply compatible runtime libraries and matching
+ORT 1.19.2 is the current experimental candidate for CUDA 12/cuDNN 9.
+ORT 1.20.2 failed to load seven auxiliary cuDNN 9 libraries not provided by
+ZLUDA v6. ORT 1.19.2 initialized its CUDA EP on RX 5700 XT with ROCm 7.13.0,
+but the DEFAULT convolution algorithm failed at workspace selection.
+HEURISTIC is now the probe default so ZLUDA can report MIOpen-supported
+algorithms. Actual inference remains unverified. Supply compatible runtime libraries and matching
 SONAMEs as required by the selected ZLUDA build and ORT; the Python wheel
 alone does not supply all of them. See
 https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html
@@ -40,6 +46,11 @@ For ROCm/runtime libraries outside the loader's normal search path, add
 LD_LIBRARY_PATH without changing system settings. If required by your ZLUDA
 build, --audit-library /path/to/zluda_ld.so enables its Linux loader audit
 mechanism explicitly; consult that build's instructions for the actual filename.
+
+The optional --conv-algo DEFAULT reproduces the fixed-algorithm test;
+--conv-algo HEURISTIC uses cudnnGetConvolutionForwardAlgorithm_v7.
+Pass the installed CUDA runtime, cuRAND and NVRTC library directories with
+--runtime-dir as needed. Do not add native NVIDIA cuDNN to the ZLUDA path.
 
 After the synthetic convolution passes, try a real MangaJaNai ONNX model:
 

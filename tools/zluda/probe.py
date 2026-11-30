@@ -23,6 +23,8 @@ def arguments():
     p.add_argument("--model", type=Path, help="ONNX image model; default is a synthetic Conv")
     p.add_argument("--size", type=int, default=64, help="Dynamic image height and width")
     p.add_argument("--device", type=int, default=0)
+    p.add_argument("--conv-algo", choices=("HEURISTIC", "DEFAULT", "EXHAUSTIVE"),
+                   default="HEURISTIC", help="cuDNN convolution algorithm selection")
     p.add_argument("--allow-cpu-nodes", action="store_true",
                    help="Explicit diagnostic mode: report mixed GPU/CPU execution")
     p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
@@ -137,7 +139,8 @@ def worker(args):
         options.profile_file_prefix = str(Path(tmp) / "profile")
         if not args.allow_cpu_nodes:
             options.add_session_config_entry("session.disable_cpu_ep_fallback", "1")
-        providers = [(CUDA, {"device_id": str(args.device), "cudnn_conv_algo_search": "DEFAULT"})]
+        print(f"conv_algo_search={args.conv_algo}", flush=True)
+        providers = [(CUDA, {"device_id": str(args.device), "cudnn_conv_algo_search": args.conv_algo})]
         if args.allow_cpu_nodes:
             providers.append(CPU)
         start = time.perf_counter()
