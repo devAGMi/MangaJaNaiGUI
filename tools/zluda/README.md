@@ -603,3 +603,20 @@ No tolerance accepted: nonidentical output still exits 2. Run in distinct
 folders; PPM files are overwritten. No engine changes. Native tool not
 compiled/tested here. Compare single and multi at tile256 before deciding
 whether to instrument raw float inference or tiling. Main untouched.
+
+## FDAT repeat results and raw tensor diagnostic
+
+FDAT M original tile256, three successful inferences per mode. Single runs
+2/3 vs 1: MAE 0.0186179/0.0920296, max uint8 difference 1/3, PSNR
+65.4315/58.4485 dB. Multi runs 2/3: MAE 0.0367996/0.10187, max 2/11,
+PSNR 62.4423/56.4683 dB; cancellation passed. Single-tile mismatch means
+blending is not the sole cause. Memory snapshots show ~1828/1844 MiB extra
+at load and ~30/32 MiB residual after release (not peak or leak proof).
+New probe_repeat_raw.py consumes a FRESH exact native rewritten graph dump
+(after FP32 pooling fix), runs zero warmup then repeated fixed normalized
+pattern inputs, compares raw float outputs with SHA256, MAE/RMSE/max and
+threshold counts. Separate sessions default vs ORT use_deterministic_compute
+when available; no assumption that ZLUDA honors it. Optional profiles.
+Python probe bypasses tiling and byte conversion; input pattern resembles
+smoke, not guaranteed identical preprocessing. Not executed here. No
+native backend edits, no tolerance change. Main untouched.
