@@ -309,3 +309,23 @@ checks ONNX dtype and compares raw CPU outputs at two sizes before publishing.
 Loaded state dtype alone is not proof of the original serialized checkpoint
 precision; inspect checkpoint if needed. These scripts have not been run on
 user models. Main remains unchanged.
+
+## HAT benchmark and FP32 export validated; native pooling rewrite
+
+HAT_L V3detail FP32 with diagnostic ReduceMean export and patched Sgeam
+completed CLI bench 64x64 -> 256x256: 11803 ms first run, 261.8 ms warm
+(single timed run). 306 Conv biases rewritten. This is a functional test,
+not GPU placement, full-image quality, or VRAM validation.
+The original MangaJaNai 1200p 2x ESRGAN 70k checkpoint exported to FP32
+(16703171 FLOAT initializer elements). CPU PyTorch vs ONNX parity passed:
+64x64 MAE 4.70152029e-7, max 4.23192978e-6; 48x80 MAE 4.66026891e-7,
+max 3.63588333e-6. Padding trace warning noted; two sizes passed, not all.
+
+Native rewrite now replaces GlobalAveragePool with ReduceMean using known
+rank (metadata, initializer/Conv dimensions, conservative rank propagation).
+Unknown rank fails closed. Opset >=18 uses axes initializer; older opsets
+use axes attribute. Original files unchanged, optimization remains off.
+Rebuild with build_native.sh and test original HAT_MODEL with patched
+ZLUDA and both shims. This native pooling implementation has not yet been
+compiled or tested. Compare original and diagnostic model results, profile
+operators and validate full images before claiming broad compatibility.

@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <cstdint>
 #include <utility>
+#include <functional>
 
 namespace {
 void require(bool ok,const char* message) { if(!ok) throw std::runtime_error(message); }
@@ -14,34 +15,49 @@ void embedded(const onnx::TensorProto& t) {
             "external tensor data is not supported by the in-memory rewrite");
 }
 }
-std::string rewrite_conv_bias(const char* path,int& rewritten) {
+std::string rewrite_onnx(const char* path,int& rewritten,int& pools) {
     rewritten=0;
+    pools=0;
     std::ifstream file(path,std::ios::binary);
     require(bool(file),"cannot open ONNX model");
     onnx::ModelProto model;
     require(model.ParseFromIstream(&file) && model.has_graph(),"invalid ONNX model protobuf");
     require(model.functions_size()==0 && model.training_info_size()==0,
             "local functions and training graphs not supported");
-    bool modern=false;
+    int64_t opset_version=0;
     for(const auto& opset:model.opset_import())
-        if(opset.domain().empty() || opset.domain()=="ai.onnx") modern=opset.version()>=7;
-    require(modern,"ONNX opset 7 or later required for broadcast Add");
+        if(opset.domain().empty() || opset.domain()=="ai.onnx") opset_version=opset.version();
+    require(opset_version>=7,"ONNX opset 7 or later required for broadcast Add");
     auto* g=model.mutable_graph();
     require(g->sparse_initializer_size()==0,"sparse initializers not supported");
     std::set<std::string> used,inputs;
-    std::map<std::string,int> init;
-    for(const auto& x:g->input()) { used.insert(x.name()); inputs.insert(x.name()); }
-    for(const auto& x:g->output()) used.insert(x.name());
-    for(const auto& x:g->value_info()) used.insert(x.name());
+    std::map<std::string,int> init, ranks, producers;
+    auto record_rank=[&](const onnx::ValueInfoProto& x) {
+        used.insert(x.name());
+        if(x.has_type() && x.type().has_tensor_type() && x.type().tensor_type().has_shape()) {
+            int rank=x.type().tensor_type().shape().dim_size();
+            auto v=ranks.emplace(x.name(),rank);
+            require(v.second || v.first->second==rank,"conflicting ONNX ranks");
+        }
+    };
+    for(const auto& x:g->input()) { record_rank(x); inputs.insert(x.name()); }
+    for(const auto& x:g->output()) record_rank(x);
+    for(const auto& x:g->value_info()) record_rank(x);
     for(int i=0;i<g->initializer_size();++i) {
         const auto& x=g->initializer(i);
         embedded(x);
         require(init.emplace(x.name(),i).second,"duplicate initializer");
         used.insert(x.name());
+        auto r=ranks.emplace(x.name(),x.dims_size());
+        require(r.second || r.first->second==x.dims_size(),"conflicting initializer rank");
     }
-    for(const auto& n:g->node()) {
+    for(int i=0;i<g->node_size();++i) {
+        const auto& n=g->node(i);
         for(const auto& x:n.input()) used.insert(x);
-        for(const auto& x:n.output()) used.insert(x);
+        for(const auto& x:n.output()) {
+            used.insert(x);
+            if(!x.empty()) require(producers.emplace(x,i).second,"duplicate node output");
+        }
         used.insert(n.name());
         for(const auto& a:n.attribute()) {
             require(!a.has_g() && a.graphs_size()==0 && !a.has_sparse_tensor() &&
@@ -57,7 +73,64 @@ std::string rewrite_conv_bias(const char* path,int& rewritten) {
     };
     google::protobuf::RepeatedPtrField<onnx::NodeProto> old;
     old.Swap(g->mutable_node());
+    // Resolve ranks only from explicit metadata, initializer dimensions or
+    // operations with known rank semantics. Never assume an unknown tensor is NCHW.
+    const std::set<std::string> unary={"Identity","Cast","Relu","LeakyRelu","Sigmoid",
+        "Tanh","Gelu","Erf","Exp","Log","Sqrt","Abs","Neg","Clip","Softmax","Transpose",
+        "BatchNormalization","InstanceNormalization","GlobalAveragePool"};
+    std::function<int(const std::string&,int)> rank_of;
+    rank_of=[&](const std::string& name,int depth)->int {
+        auto known=ranks.find(name);
+        if(known!=ranks.end()) return known->second;
+        auto pr=producers.find(name);
+        if(depth>64 || pr==producers.end()) return -1;
+        const auto& n=old.Get(pr->second);
+        if(!n.domain().empty() && n.domain()!="ai.onnx") return -1;
+        int rank=-1;
+        if(n.op_type()=="Conv" && n.input_size()>=2 && init.count(n.input(1)))
+            rank=g->initializer(init.at(n.input(1))).dims_size();
+        else if(unary.count(n.op_type()) && n.input_size()>=1)
+            rank=rank_of(n.input(0),depth+1);
+        else if((n.op_type()=="Add" || n.op_type()=="Mul" || n.op_type()=="Sub" || n.op_type()=="Div") && n.input_size()==2) {
+            int x=rank_of(n.input(0),depth+1), y=rank_of(n.input(1),depth+1);
+            if(x>=0 && y>=0) rank=x>y?x:y;
+        }
+        if(rank>=0) ranks.emplace(name,rank);
+        return rank;
+    };
     for(const auto& n:old) {
+        if(n.op_type()=="GlobalAveragePool" && (n.domain().empty() || n.domain()=="ai.onnx")) {
+            require(n.input_size()==1 && n.output_size()==1 && n.attribute_size()==0,
+                    "unsupported GlobalAveragePool schema");
+            int rank=rank_of(n.input(0),0);
+            auto out_rank=ranks.find(n.output(0));
+            if(out_rank!=ranks.end()) {
+                require(rank<0 || rank==out_rank->second,"conflicting GlobalAveragePool ranks");
+                rank=out_rank->second;
+            }
+            if(rank<3 || rank>32)
+                throw std::runtime_error("cannot establish spatial rank of GlobalAveragePool: "+n.name());
+            auto* mean=g->add_node();
+            mean->CopyFrom(n);
+            mean->set_op_type("ReduceMean");
+            auto* keep=mean->add_attribute();
+            keep->set_name("keepdims"); keep->set_type(onnx::AttributeProto::INT); keep->set_i(1);
+            if(opset_version>=18) {
+                auto axes_name=fresh(n.output(0)+"_zluda_pool_axes");
+                auto* axes=g->add_initializer();
+                axes->set_name(axes_name); axes->set_data_type(onnx::TensorProto::INT64);
+                axes->add_dims(rank-2);
+                for(int i=2;i<rank;++i) axes->add_int64_data(i);
+                mean->add_input(axes_name);
+            } else {
+                auto* axes=mean->add_attribute();
+                axes->set_name("axes"); axes->set_type(onnx::AttributeProto::INTS);
+                for(int i=2;i<rank;++i) axes->add_ints(i);
+            }
+            ranks[n.output(0)]=rank;
+            ++pools;
+            continue;
+        }
         if(n.op_type()!="Conv" || (!n.domain().empty() && n.domain()!="ai.onnx") ||
            n.input_size()<3 || n.input(2).empty()) {
             g->add_node()->CopyFrom(n);

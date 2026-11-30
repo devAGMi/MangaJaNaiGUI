@@ -1,3 +1,3 @@
 #pragma once
 #include <string>
-std::string rewrite_conv_bias(const char* path, int& rewritten);
+std::string rewrite_onnx(const char* path, int& rewritten, int& pools);
