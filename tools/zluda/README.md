@@ -485,3 +485,26 @@ regression remain pending. SPAN and FDAT 2x models not yet tested.
 Next: benchmark representative models across tiles 128/256/512 (stop a
 model on error), run profiles and full images, then integrate GUI/runtime.
 Do not extrapolate tile 64 timings to real pages or claim peak VRAM safety.
+
+## Larger tile benchmarks and FDAT precision diagnostic
+
+RX 5700 XT, detail models, three timed runs: FDAT M FP16 tile128 122.7 ms,
+tile256 nonfinite output; FDAT XL FP16 tile128 nonfinite output. DAT2 FP32
+128/256/512: 519.2/2351.6/10882.5 ms. HAT FP32 128/256:
+954.9/4403.9 ms; tile512 BFCArena allocation failure for 1610612736 bytes
+(1.5 GiB single buffer, not peak VRAM). FDAT nonfinite is not an OOM.
+Existing FP16 L2 decomposition stores squared values and their sum in FP16;
+sum may overflow before sqrt although norm is representable. This is a
+hypothesis, not a localized root cause. Other causes include underflow,
+attention normalization or kernel issues. New offline l2_fp32_matmul mode
+promotes FP16 L2 input to FP32 for square/MatMul/sqrt, casts only the final
+norm back to FP16; original weights and all other ops unchanged. FP32
+norms also supported. Reuses validated DAT2 diagnostic layout, requires
+explicit single axis and rank for non-last axis. Added CPU synthetic test
+with norm representable but sum of squares overflowing FP16. Tests not run
+here (ONNX/ORT absent); GPU behavior unverified. Native backend unchanged
+except error context distinguishing nonfinite zero-input warmup and actual
+image tile. Retain nonfinite rejection. Test FDAT M256 and XL128 only;
+if successful test larger tiles incrementally. Do not change global default
+or claim production-safe tile limits until real-image tests and memory
+measurement. Main untouched.

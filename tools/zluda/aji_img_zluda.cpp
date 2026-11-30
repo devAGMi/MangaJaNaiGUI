@@ -122,7 +122,7 @@ struct aji_img_model : ajicore::TileModel {
     int run_tile(const float* in,float* out,std::string* err) override {
         try { auto v=infer(in); decode(v,out); return AJI_IMG_OK; }
         catch(const std::bad_alloc&) { *err="tile allocation failed"; return AJI_IMG_ERR_NO_MEM; }
-        catch(const std::exception& e) { *err=e.what(); return AJI_IMG_ERR; }
+        catch(const std::exception& e) { *err=std::string("image tile: ")+e.what(); return AJI_IMG_ERR; }
     }
 };
 extern "C" AJI_IMG_EXPORT int aji_img_enum_devices(int backend,aji_img_device* out,int max) {
@@ -195,7 +195,8 @@ extern "C" AJI_IMG_EXPORT aji_img_model* aji_img_load(aji_img_ctx* c,const aji_i
            sh[2]/m->tile_h>8)
             throw std::runtime_error("unsupported output shape/type/scale");
         m->out_ch=int(sh[1]); m->scale=int(sh[2]/m->tile_h);
-        m->decode(v,nullptr);
+        try { m->decode(v,nullptr); }
+        catch(const std::exception& e) { throw std::runtime_error(std::string("zero-input warmup: ")+e.what()); }
         c->models.insert(m.get()); c->error.clear(); return m.release();
     } catch(const std::exception& e) { c->error=e.what(); return nullptr; }
 }

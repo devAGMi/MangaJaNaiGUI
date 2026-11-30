@@ -61,7 +61,7 @@ def rewrite(model, mode):
             nodes.append(n)
             continue
         attrs = {a.name: helper.get_attribute_value(a) for a in n.attribute}
-        if mode in ("l2", "l2_matmul") and n.op_type == "ReduceL2":
+        if mode in ("l2", "l2_matmul", "l2_fp32_matmul") and n.op_type == "ReduceL2":
             if len(n.output) != 1 or not 1 <= len(n.input) <= (2 if opset >= 18 else 1):
                 raise ValueError(f"invalid L2 arity: {n.name}")
             x, y = n.input[0], n.output[0]
@@ -72,13 +72,20 @@ def rewrite(model, mode):
             if len(axes) != 1:
                 raise ValueError(f"single explicit L2 axis required: {n.name}, axes={axes}")
             dtype = types.get(x) or types.get(y)
-            if dtype != TensorProto.FLOAT:
-                raise ValueError(f"expected inferred FP32 L2 input/output: {n.name}, dtype={dtype}")
+            allowed_types = (TensorProto.FLOAT, TensorProto.FLOAT16) if mode == "l2_fp32_matmul" else (TensorProto.FLOAT,)
+            if dtype not in allowed_types:
+                raise ValueError(f"unsupported inferred L2 dtype: {n.name}, dtype={dtype}")
+            if types.get(x, dtype) not in (0, dtype) or types.get(y, dtype) not in (0, dtype):
+                raise ValueError(f"inconsistent L2 input/output types: {n.name}")
+            promote = dtype == TensorProto.FLOAT16
+            final_y = y
+            if promote:
+                final_y = fresh(y + "_zluda_fp32_norm")
             axis = int(axes[0])
             keep = int(attrs.get("keepdims", 1))
             if keep not in (0, 1):
                 raise ValueError("invalid keepdims")
-            if mode == "l2_matmul":
+            if mode in ("l2_matmul", "l2_fp32_matmul"):
                 ranks = {v.name: len(v.type.tensor_type.shape.dim)
                          for v in (*inferred.graph.input, *inferred.graph.output, *inferred.graph.value_info)
                          if v.type.HasField("tensor_type") and v.type.tensor_type.HasField("shape")}
@@ -96,9 +103,13 @@ def rewrite(model, mode):
                         perm = [i for i in range(rank) if i != ax] + [ax]
                 base = y + "_zluda_matmul_l2"
                 z = x
+                if promote:
+                    z = fresh(base + "_promoted")
+                    add("Cast", [x], z, to=TensorProto.FLOAT)
                 if perm is not None:
-                    z = fresh(base + "_transposed")
-                    add("Transpose", [x], z, perm=perm)
+                    transposed = fresh(base + "_transposed")
+                    add("Transpose", [z], transposed, perm=perm)
+                    z = transposed
                 sq, shape, count, dims, ones, total, root = [fresh(base + s) for s in
                     ("_square", "_shape", "_count", "_dims", "_ones", "_sum", "_root")]
                 idx = tensor(base + "_index", np.array([-1], np.int64))
@@ -110,16 +121,19 @@ def rewrite(model, mode):
                 add("Concat", [count, one_dim], dims, axis=0)
                 add("ConstantOfShape", [dims], ones, value=one)
                 add("MatMul", [sq, ones], total)
-                add("Sqrt", [total], root if (not keep or perm is not None) else y)
+                add("Sqrt", [total], root if (not keep or perm is not None) else final_y)
                 if not keep:
                     if opset >= 13:
                         axes_name = tensor(base + "_squeeze_axes", np.array([-1], np.int64))
-                        add("Squeeze", [root, axes_name], y)
+                        add("Squeeze", [root, axes_name], final_y)
                     else:
-                        add("Squeeze", [root], y, axes=[-1])
+                        add("Squeeze", [root], final_y, axes=[-1])
                 elif perm is not None:
                     inv = [perm.index(i) for i in range(rank)]
-                    add("Transpose", [root], y, perm=inv)
+                    add("Transpose", [root], final_y, perm=inv)
+                if promote:
+                    add("Cast", [final_y], y, to=TensorProto.FLOAT16)
+                    counts["FP16_promoted"] += 1
                 counts["ReduceL2"] += 1
                 continue
             base = y + "_zluda_mean_l2"
@@ -209,7 +223,7 @@ def rewrite(model, mode):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("mode", choices=["l2", "l2_matmul", "convtranspose"])
+    p.add_argument("mode", choices=["l2", "l2_matmul", "l2_fp32_matmul", "convtranspose"])
     p.add_argument("source", type=Path)
     p.add_argument("destination", type=Path)
     a = p.parse_args()

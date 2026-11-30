@@ -83,5 +83,23 @@ class Parity(unittest.TestCase):
                     self.assertEqual(rewrite(m, "convtranspose")["ConvTranspose"], 1)
                     np.testing.assert_allclose(run(m, x), expected, rtol=1e-5, atol=5e-6)
 
+    def test_fp16_norm_promoted(self):
+        # Sum of squares exceeds FP16 range; the final norm does not.
+        # ORT CPU may not provide FP16 ReduceL2, so use FP32 NumPy reference.
+        for axis in (-1, 1):
+            for keep in (0, 1):
+                with self.subTest(axis=axis, keep=keep):
+                    x = np.full((2, 32, 64), 64.0, np.float16)
+                    expected = np.linalg.norm(x.astype(np.float32), axis=axis, keepdims=bool(keep)).astype(np.float16)
+                    n = helper.make_node("ReduceL2", ["x"], ["y"], axes=[axis], keepdims=keep)
+                    g = helper.make_graph([n], "fp16_norm", [helper.make_tensor_value_info("x", TensorProto.FLOAT16, list(x.shape))],
+                                          [helper.make_tensor_value_info("y", TensorProto.FLOAT16, list(expected.shape))])
+                    m = helper.make_model(g, opset_imports=[helper.make_opsetid("", 17)], ir_version=9)
+                    counts = rewrite(m, "l2_fp32_matmul")
+                    self.assertEqual(counts["FP16_promoted"], 1)
+                    actual = run(m, x)
+                    self.assertEqual(actual.dtype, np.float16)
+                    np.testing.assert_array_equal(actual, expected)
+
 if __name__ == "__main__":
     unittest.main()
