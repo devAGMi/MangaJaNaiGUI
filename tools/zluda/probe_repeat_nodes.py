@@ -122,8 +122,11 @@ def main():
                   f"input_max={before['max_abs']:.9g} input_bad={before['bad']} "
                   f"output_hashes={len(after['hashes'])} output_changed={after['changed']} "
                   f"output_max={after['max_abs']:.9g} output_bad={after['bad']}",flush=True)
-            if len(before["hashes"])==1 and len(after["hashes"])>1 and not (before["bad"] or after["bad"]):
-                print(f"[NODE-REPEAT] status=candidate_boundary node={i} op={n.op_type} name={n.name!r}",flush=True)
+            if len(before["hashes"])==1 and not before["bad"] and (len(after["hashes"])>1 or after["bad"]):
+                kind = "nonfinite_and_varying" if after["bad"] and len(after["hashes"])>1 else (
+                    "nonfinite" if after["bad"] else "varying")
+                print(f"[NODE-REPEAT] status=candidate_boundary node={i} op={n.op_type} "
+                      f"name={n.name!r} kind={kind}",flush=True)
                 return
         except Exception as e:
             print(f"[NODE-REPEAT] node={i} error={e}",flush=True)

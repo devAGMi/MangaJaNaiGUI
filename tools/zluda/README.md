@@ -643,3 +643,32 @@ repeated runs of dependency-closure graphs. Candidate only: graph extraction
 may alter scheduling/provider placement. No native algorithm changes.
 Script source-reviewed, not executed here. Use current FDAT_REPEAT_DUMP,
 not the pre-pooling-fix dump. Main untouched.
+
+## FDAT repeat boundary: FP16 L2 sum; combined precision diagnostic
+
+Explicit ROCBLAS_DEFAULT_ATOMICS_MODE=0 does not remove output variation:
+5 unique hashes, max abs up to 0.0112304688, no values differing >4/255.
+Reduction subgraph probe at tile256, 5 runs: first promoted spatial
+ReduceMean (node96) input/output hashes=1/1, all finite. FP16 L2-lowered
+ReduceSum nodes157 and169 have input/output hashes=1/5, finite inputs,
+375 and195 nonfinite output elements accumulated over all five runs,
+finite-pair max differences 160 each. Later reductions receive varying
+inputs. The old candidate condition excluded nonfinite outputs, yielding
+no_candidate_in_sample despite these observations. Updated probe to report
+stable finite input with varying and/or nonfinite output, classify kind.
+These are dependency-closure observations; exact kernel root cause still
+not established, and nonfinite counts alone do not distinguish overflow
+from other errors. Full graph output remains finite, which is not proof
+of correct intermediate values.
+
+Next diagnostic combines the already validated spatial-pool FP32 export
+(FDAT_M_pool_fp32.onnx, 12 pools) with l2_fp32_matmul (24 promoted L2).
+Previous norm-only experiment retained broken FP16 spatial pooling and
+cannot exclude L2 as a separate issue. Native backend still handles
+ConvTranspose and remaining Conv biases. Benchmark original tile256,
+dump exact combined rewritten graph to a NEW path and repeat raw probe
+with default ORT settings for five runs. Do not enable ORT deterministic
+mode (known unsupported cuDNN path). If successful, test XL similarly and
+integrate FP16 L2 promotion only after validation. No new native rewrite
+in this commit. Existing scripts reused; probe edit not executed here.
+Main untouched.
