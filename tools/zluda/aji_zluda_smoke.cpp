@@ -20,7 +20,7 @@ static void memory(aji_img_ctx* c,aji_img_model* m,const char* stage) {
 int main(int argc,char** argv) {
     aji_img_ctx* c=nullptr; aji_img_model* m=nullptr;
     try {
-        if(argc!=2 && argc!=3) throw std::runtime_error("usage: aji_zluda_smoke SPLIT_MODEL [TILE]");
+        if(argc!=2 && argc!=3) throw std::runtime_error("usage: aji_zluda_smoke MODEL [TILE]");
         int tile=argc==3?std::stoi(argv[2]):64;
         if(tile<64 || tile>512) throw std::runtime_error("tile must be 64..512");
         aji_img_device d{};
@@ -37,7 +37,7 @@ int main(int argc,char** argv) {
         if(!m) throw std::runtime_error(aji_img_last_error(c));
         memory(c,m,"after_load");
         aji_img_model_info info{};
-        if(aji_img_model_info_get(m,&info)!=0 || info.scale!=2) throw std::runtime_error("expected 2x model");
+        if(aji_img_model_info_get(m,&info)!=0 || (info.scale!=2 && info.scale!=4)) throw std::runtime_error("expected 2x or 4x model");
         std::cout<<"scale="<<info.scale<<" tile="<<info.tile_w<<"x"<<info.tile_h<<" overlap="<<info.overlap<<"\n";
         int w=info.tile_w+33,h=info.tile_h+17,ow=w*info.scale,oh=h*info.scale;
         std::vector<uint8_t> input(size_t(w)*h*3),output(size_t(ow)*oh*3),again(output.size());

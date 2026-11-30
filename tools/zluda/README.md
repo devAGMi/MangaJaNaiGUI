@@ -563,3 +563,28 @@ Native implementation source-reviewed but not compiled or tested here.
 Test original FDAT M256 and XL128, then M512 and XL256 incrementally;
 profile and real-image parity still pending. Do not change tile defaults
 until larger-tile and image tests. Main untouched.
+
+## Native FP32 pooling validation and larger FDAT tiles
+
+User reports original FDAT M detail FP16 tile256: exit0, first1963 ms,
+mean504.1 ms, 1.98 img/s; tile512: exit0, first39701 ms, mean2224.9 ms,
+0.45 img/s. Original FDAT XL detail FP16 tile128: exit0, first3510 ms,
+mean540.1 ms, 1.85 img/s; tile256: exit0, first22763 ms, mean2216.9 ms,
+0.45 img/s. All have expected 12/36 promoted pools and 2 ConvTranspose
+rewrites; 3 timed iterations each. Native pooling correction validated
+for these cases. No additional kernel rewrite needed at present. Earlier
+DAT2 tile512 succeeds, HAT tile512 fails allocation; do not extrapolate
+FDAT XL512 or peak VRAM. Conservative test tiles: M256, XL256, DAT2 256,
+HAT128. These are test choices, not production defaults.
+
+Next: real image multi-tile processing with CLI --no-config --native
+--format png --no-auto-levels --overlap 128 (64 for tile128 if desired),
+explicit model and ZLUDA backend; profile via AJI_ZLUDA_PROFILE=1 and
+inspect_profile.py. Profile inspector checks CUDA execution and no CPU Conv,
+not all floating compute on GPU. Compare output with reference when
+available, inspect seams and finite behavior; benchmark success alone
+is not image fidelity. Extend aji_zluda_smoke to accept scale 2 or 4 for
+repeat/cancel/memory snapshots, retaining output shape checks in backend.
+Smoke output PPM is overwritten in current directory; run in separate
+working directory. Snapshot memory is not peak VRAM. Smoke change not
+compiled/tested here. No GUI or runtime changes in this commit.
