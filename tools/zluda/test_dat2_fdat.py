@@ -37,8 +37,11 @@ class Parity(unittest.TestCase):
                                               [helper.make_tensor_value_info("y", TensorProto.FLOAT, shape)], initializer=init)
                         m = helper.make_model(g, opset_imports=[helper.make_opsetid("", opset)], ir_version=9)
                         expected = run(m, x)
-                        self.assertEqual(rewrite(m, "l2")["ReduceL2"], 1)
-                        np.testing.assert_allclose(run(m, x), expected, rtol=1e-5, atol=1e-6)
+                        for mode in ("l2", "l2_matmul"):
+                            trial = onnx.ModelProto()
+                            trial.CopyFrom(m)
+                            self.assertEqual(rewrite(trial, mode)["ReduceL2"], 1)
+                            np.testing.assert_allclose(run(trial, x), expected, rtol=1e-5, atol=1e-6)
     def test_convtranspose(self):
         rng = np.random.default_rng(19)
         x = rng.normal(size=(1, 3, 5, 7)).astype(np.float32)

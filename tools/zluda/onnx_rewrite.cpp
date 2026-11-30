@@ -9,6 +9,8 @@
 #include <functional>
 #include <initializer_list>
 #include <limits>
+#include <vector>
+#include <cstring>
 
 namespace {
 void require(bool ok,const char* message) { if(!ok) throw std::runtime_error(message); }
@@ -17,10 +19,11 @@ void embedded(const onnx::TensorProto& t) {
             "external tensor data is not supported by the in-memory rewrite");
 }
 }
-std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms) {
+std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,int& deconvs) {
     rewritten=0;
     pools=0;
     norms=0;
+    deconvs=0;
     std::ifstream file(path,std::ios::binary);
     require(bool(file),"cannot open ONNX model");
     onnx::ModelProto model;
@@ -102,6 +105,118 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms) 
         return rank;
     };
     for(const auto& n:old) {
+        if(n.op_type()=="ConvTranspose" && (n.domain().empty() || n.domain()=="ai.onnx")) {
+            require(opset_version>=11 && n.input_size()>=2 && n.input_size()<=3 &&
+                    n.output_size()==1 && !n.output(0).empty(),
+                    "unsupported ConvTranspose arity/opset");
+            require(init.count(n.input(1)) && !inputs.count(n.input(1)),
+                    "ConvTranspose requires constant non-overridable weights");
+            // Copy before adding initializers; protobuf repeated storage may move.
+            const auto w=g->initializer(init.at(n.input(1)));
+            require(w.dims_size()==4 && !w.has_segment() &&
+                    (w.data_type()==onnx::TensorProto::FLOAT16 || w.data_type()==onnx::TensorProto::FLOAT),
+                    "unsupported ConvTranspose weights");
+            int64_t ci=w.dims(0),co=w.dims(1),k=w.dims(2);
+            require(ci>0 && co>0 && ci<=4096 && co<=4096 && k>=2 && k<=8 && w.dims(3)==k,
+                    "unsupported ConvTranspose dimensions");
+            std::vector<int64_t> stride{1,1},pad{0,0,0,0},dil{1,1},outpad{0,0},kernel{k,k};
+            int64_t group=1;
+            std::string auto_pad="NOTSET";
+            for(const auto& at:n.attribute()) {
+                const auto& key=at.name();
+                if(key=="group" && at.type()==onnx::AttributeProto::INT) group=at.i();
+                else if(key=="auto_pad" && at.type()==onnx::AttributeProto::STRING) auto_pad=at.s();
+                else if(at.type()==onnx::AttributeProto::INTS) {
+                    std::vector<int64_t> v(at.ints().begin(),at.ints().end());
+                    if(key=="strides") stride=v;
+                    else if(key=="pads") pad=v;
+                    else if(key=="dilations") dil=v;
+                    else if(key=="output_padding") outpad=v;
+                    else if(key=="kernel_shape") kernel=v;
+                    else throw std::runtime_error("unsupported ConvTranspose attribute: "+key);
+                } else throw std::runtime_error("unsupported ConvTranspose attribute: "+key);
+            }
+            require(group==1 && dil==std::vector<int64_t>{1,1} &&
+                    outpad==std::vector<int64_t>{0,0} && kernel==std::vector<int64_t>{k,k},
+                    "unsupported ConvTranspose group/dilation/output shape");
+            bool overlap=k==4 && stride==std::vector<int64_t>{2,2} &&
+                    pad==std::vector<int64_t>{1,1,1,1} && auto_pad=="NOTSET";
+            bool nonoverlap=stride==std::vector<int64_t>{k,k} &&
+                    pad==std::vector<int64_t>{0,0,0,0} && (auto_pad=="NOTSET" || auto_pad=="VALID");
+            require(overlap || nonoverlap,"unsupported ConvTranspose overlap/padding");
+            const int64_t block=overlap?2:k, q=overlap?3:1;
+            const size_t elem=w.data_type()==onnx::TensorProto::FLOAT16?2:4;
+            const size_t count=static_cast<size_t>(ci*co*k*k);
+            const size_t dst_count=static_cast<size_t>(ci*co*block*block*q*q);
+            require(dst_count<=134217728,"ConvTranspose expanded weights exceed limit");
+            std::string raw;
+            if(w.has_raw_data()) {
+                require(w.raw_data().size()==count*elem,"invalid ConvTranspose raw weights");
+                raw=w.raw_data();
+            } else {
+                raw.resize(count*elem);
+                if(elem==2) {
+                    require(static_cast<size_t>(w.int32_data_size())==count,"invalid FP16 typed weights");
+                    for(size_t i=0;i<count;++i) {
+                        uint32_t v=static_cast<uint32_t>(w.int32_data(static_cast<int>(i)));
+                        require(v<=65535,"invalid FP16 weight bits");
+                        raw[2*i]=static_cast<char>(v&255); raw[2*i+1]=static_cast<char>((v>>8)&255);
+                    }
+                } else {
+                    require(static_cast<size_t>(w.float_data_size())==count,"invalid FP32 typed weights");
+                    for(size_t i=0;i<count;++i) {
+                        float f=w.float_data(static_cast<int>(i)); uint32_t v=0;
+                        std::memcpy(&v,&f,4);
+                        for(int j=0;j<4;++j) raw[4*i+j]=static_cast<char>((v>>(8*j))&255);
+                    }
+                }
+            }
+            std::string dst(dst_count*elem,'\0');
+            for(int64_t o=0;o<co;++o) for(int64_t r=0;r<block;++r)
+                for(int64_t s=0;s<block;++s) for(int64_t i=0;i<ci;++i)
+                    for(int64_t j=0;j<q;++j) for(int64_t l=0;l<q;++l) {
+                        int64_t u=overlap?r+1-2*(j-1):r, v=overlap?s+1-2*(l-1):s;
+                        if(u<0 || u>=k || v<0 || v>=k) continue;
+                        size_t src=static_cast<size_t>(((i*co+o)*k+u)*k+v);
+                        size_t di=static_cast<size_t>(((((o*block+r)*block+s)*ci+i)*q+j)*q+l);
+                        std::memcpy(&dst[di*elem],raw.data()+src*elem,elem);
+                    }
+            const auto base=n.output(0)+"_zluda_subpixel";
+            const auto wn=fresh(base+"_weight"), expanded=fresh(base+"_expanded");
+            auto* wt=g->add_initializer();
+            wt->set_name(wn); wt->set_data_type(w.data_type());
+            for(int64_t z:{co*block*block,ci,q,q}) wt->add_dims(z);
+            wt->set_raw_data(std::move(dst));
+            auto node=[&](const char* op,std::initializer_list<std::string> ins,const std::string& out) {
+                auto* x=g->add_node(); x->set_op_type(op); x->set_name(fresh(out+"_node"));
+                for(const auto& z:ins) x->add_input(z);
+                x->add_output(out); return x;
+            };
+            auto ints=[](onnx::NodeProto* x,const char* name,std::initializer_list<int64_t> v) {
+                auto* at=x->add_attribute(); at->set_name(name); at->set_type(onnx::AttributeProto::INTS);
+                for(auto z:v) at->add_ints(z);
+            };
+            auto* conv=node("Conv",{n.input(0),wn},expanded);
+            ints(conv,"kernel_shape",{q,q});
+            if(overlap) ints(conv,"pads",{1,1,1,1});
+            bool has_bias=n.input_size()==3 && !n.input(2).empty();
+            const auto shuffled=has_bias?fresh(base+"_shuffled"):n.output(0);
+            auto* shuffle=node("DepthToSpace",{expanded},shuffled);
+            auto* bs=shuffle->add_attribute(); bs->set_name("blocksize"); bs->set_type(onnx::AttributeProto::INT); bs->set_i(block);
+            auto* mode=shuffle->add_attribute(); mode->set_name("mode"); mode->set_type(onnx::AttributeProto::STRING); mode->set_s("CRD");
+            if(has_bias) {
+                require(init.count(n.input(2)) && !inputs.count(n.input(2)),"ConvTranspose bias must be constant");
+                auto bias=g->initializer(init.at(n.input(2)));
+                require(bias.dims_size()==1 && bias.dims(0)==co && bias.data_type()==w.data_type() &&
+                        !bias.has_segment(),"unsupported ConvTranspose bias");
+                auto bn=fresh(base+"_bias"); bias.set_name(bn); bias.clear_dims();
+                for(int64_t z:{int64_t(1),co,int64_t(1),int64_t(1)}) bias.add_dims(z);
+                g->add_initializer()->Swap(&bias);
+                node("Add",{shuffled,bn},n.output(0));
+            }
+            ++deconvs;
+            continue;
+        }
         if(n.op_type()=="ReduceL2" && (n.domain().empty() || n.domain()=="ai.onnx")) {
             // Match the ONNX mathematical definition. Keep original axes and
             // keepdims/noop semantics; ReduceSum switched to input axes at 13,

@@ -61,7 +61,7 @@ def rewrite(model, mode):
             nodes.append(n)
             continue
         attrs = {a.name: helper.get_attribute_value(a) for a in n.attribute}
-        if mode == "l2" and n.op_type == "ReduceL2":
+        if mode in ("l2", "l2_matmul") and n.op_type == "ReduceL2":
             if len(n.output) != 1 or not 1 <= len(n.input) <= (2 if opset >= 18 else 1):
                 raise ValueError(f"invalid L2 arity: {n.name}")
             x, y = n.input[0], n.output[0]
@@ -78,6 +78,50 @@ def rewrite(model, mode):
             keep = int(attrs.get("keepdims", 1))
             if keep not in (0, 1):
                 raise ValueError("invalid keepdims")
+            if mode == "l2_matmul":
+                ranks = {v.name: len(v.type.tensor_type.shape.dim)
+                         for v in (*inferred.graph.input, *inferred.graph.output, *inferred.graph.value_info)
+                         if v.type.HasField("tensor_type") and v.type.tensor_type.HasField("shape")}
+                rank = ranks.get(x)
+                if rank is None and y in ranks:
+                    rank = ranks[y] + (1-keep)
+                if rank is not None and (rank < 1 or not -rank <= axis < rank):
+                    raise ValueError(f"invalid L2 axis: {n.name}")
+                perm = None
+                if axis != -1 and (rank is None or axis != rank-1):
+                    if rank is None:
+                        raise ValueError(f"L2 rank required for non-last axis: {n.name}, axis={axis}")
+                    ax = axis % rank
+                    if ax != rank-1:
+                        perm = [i for i in range(rank) if i != ax] + [ax]
+                base = y + "_zluda_matmul_l2"
+                z = x
+                if perm is not None:
+                    z = fresh(base + "_transposed")
+                    add("Transpose", [x], z, perm=perm)
+                sq, shape, count, dims, ones, total, root = [fresh(base + s) for s in
+                    ("_square", "_shape", "_count", "_dims", "_ones", "_sum", "_root")]
+                idx = tensor(base + "_index", np.array([-1], np.int64))
+                one_dim = tensor(base + "_one_dim", np.array([1], np.int64))
+                one = helper.make_tensor("value", TensorProto.FLOAT, [1], [1.0])
+                add("Mul", [z, z], sq)
+                add("Shape", [z], shape)
+                add("Gather", [shape, idx], count, axis=0)
+                add("Concat", [count, one_dim], dims, axis=0)
+                add("ConstantOfShape", [dims], ones, value=one)
+                add("MatMul", [sq, ones], total)
+                add("Sqrt", [total], root if (not keep or perm is not None) else y)
+                if not keep:
+                    if opset >= 13:
+                        axes_name = tensor(base + "_squeeze_axes", np.array([-1], np.int64))
+                        add("Squeeze", [root, axes_name], y)
+                    else:
+                        add("Squeeze", [root], y, axes=[-1])
+                elif perm is not None:
+                    inv = [perm.index(i) for i in range(rank)]
+                    add("Transpose", [root], y, perm=inv)
+                counts["ReduceL2"] += 1
+                continue
             base = y + "_zluda_mean_l2"
             sq, mean, shape, count, count_fp, total = [fresh(base + s) for s in
                 ("_square", "_mean", "_shape", "_count", "_count_fp32", "_total")]
@@ -165,7 +209,7 @@ def rewrite(model, mode):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("mode", choices=["l2", "convtranspose"])
+    p.add_argument("mode", choices=["l2", "l2_matmul", "convtranspose"])
     p.add_argument("source", type=Path)
     p.add_argument("destination", type=Path)
     a = p.parse_args()

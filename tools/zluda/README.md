@@ -418,3 +418,20 @@ Added six ONNX CPU parity cases; these tests and actual FDAT model have
 not yet been executed here. Dense 3x3 kernels contain zero taps and may be
 slower or use more memory than native deconvolution. No native code changes.
 DAT2 mean-norm diagnostic result not yet reported.
+
+## FDAT M benchmark and native subpixel rewrite; DAT2 MatMul diagnostic
+
+User confirmed FDAT_TEST (detail M FP16, offline ConvTranspose rewrite) passed
+64x64 -> 256x256, first run 1400 ms, mean 33.7 ms (2 runs). DAT_TEST FP32
+mean-norm fails at ReduceMean with cudaErrorSymbolNotFound. Root missing
+CUDA symbol still unknown. New l2_matmul diagnostic uses squared tensor
+MatMul with dynamically sized ones column, Sqrt and optional transpose/
+squeeze. Single explicit axis FP32; known rank required for non-last axis.
+Synthetic test extended to compare both norm paths. Not run here.
+Native ConvTranspose rewrite mirrors offline CRD phase mapping for supported
+nonoverlap and 4x4/stride2/pad1 only; raw or typed FP16/FP32 weights, no
+external or overridable weights, optional broadcast bias. New counter
+conv_transpose_rewritten. Native implementation source-reviewed, not built
+or GPU-tested here. Test original FDAT model before all variants; numerical
+parity and profile still pending. Existing ReduceL2 lowering remains for
+FDAT; DAT2 diagnostic is offline only. Main untouched.
