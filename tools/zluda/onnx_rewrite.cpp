@@ -19,13 +19,14 @@ void embedded(const onnx::TensorProto& t) {
             "external tensor data is not supported by the in-memory rewrite");
 }
 }
-std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,int& deconvs,int& matmul_norms,int& fp32_pools) {
+std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,int& deconvs,int& matmul_norms,int& fp32_pools,int& fp32_norms) {
     rewritten=0;
     pools=0;
     norms=0;
     deconvs=0;
     matmul_norms=0;
     fp32_pools=0;
+    fp32_norms=0;
     std::ifstream file(path,std::ios::binary);
     require(bool(file),"cannot open ONNX model");
     onnx::ModelProto model;
@@ -136,6 +137,48 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,i
         }
         if(rank>=0) ranks.emplace(name,rank);
         return rank;
+    };
+    // Resolve element types through standard ONNX operators whose data
+    // output has the same type as the first data input. Never infer FP16
+    // merely from the model name or input dtype in a mixed graph.
+    const std::set<std::string> same_dtype={
+        "Identity","Reshape","Transpose","Flatten","Squeeze","Unsqueeze",
+        "Slice","Split","Gather","GatherElements","GatherND","Expand","Tile",
+        "Pad","Concat","Add","Sub","Mul","Div","MatMul","Gemm","Conv",
+        "ConvTranspose","Relu","LeakyRelu","Sigmoid","Tanh","Gelu","Erf",
+        "Exp","Log","Sqrt","Abs","Neg","Clip","Softmax","ReduceMean",
+        "ReduceSum","ReduceL2","GlobalAveragePool","DepthToSpace","SpaceToDepth"};
+    std::function<int(const std::string&,int)> dtype_of;
+    dtype_of=[&](const std::string& name,int depth)->int {
+        auto known=types.find(name);
+        if(known!=types.end()) return known->second;
+        if(depth>=128) return 0;
+        auto pr=producers.find(name);
+        if(pr==producers.end()) return 0;
+        const auto& n=old.Get(pr->second);
+        if(!n.domain().empty() && n.domain()!="ai.onnx") return 0;
+        int t=0;
+        if(n.op_type()=="Cast") {
+            for(const auto& a:n.attribute())
+                if(a.name()=="to" && a.type()==onnx::AttributeProto::INT)
+                    t=static_cast<int>(a.i());
+        } else if(n.op_type()=="Constant") {
+            for(const auto& a:n.attribute())
+                if(a.name()=="value" && a.has_t()) t=a.t().data_type();
+        } else if(n.input_size()>=1 && (same_dtype.count(n.op_type()) ||
+                  (n.op_type()=="LayerNormalization" && n.output_size()>=1 && name==n.output(0)))) {
+            t=dtype_of(n.input(0),depth+1);
+            // These operands have the same type under the standard schema.
+            // Also resolve from weights/other operand when the first is unknown.
+            if(!t && n.input_size()>=2 &&
+                (n.op_type()=="Conv" || n.op_type()=="ConvTranspose" ||
+                 n.op_type()=="MatMul" || n.op_type()=="Gemm" ||
+                 n.op_type()=="Add" || n.op_type()=="Sub" ||
+                 n.op_type()=="Mul" || n.op_type()=="Div"))
+                t=dtype_of(n.input(1),depth+1);
+        }
+        if(t) types.emplace(name,t);
+        return t;
     };
     // Read one explicitly constant INT64 axis without guessing its encoding.
     auto single_axis=[&](const std::string& name,int64_t& value) {
@@ -299,20 +342,26 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,i
                             "unsupported ReduceL2 attribute");
                 }
             }
-            // The MatMul workaround was validated on FP32 DAT2; leave the
-            // already working FP16 FDAT reduction path unchanged.
-            auto dtype=types.find(n.input(0));
-            auto odtype=types.find(n.output(0));
-            bool fp32_norm=(dtype!=types.end()?dtype->second==onnx::TensorProto::FLOAT:
-                odtype!=types.end()?odtype->second==onnx::TensorProto::FLOAT:
-                fp32_only && has_fp32_weights);
+            // FP16 ReduceSum showed nonfinite and varying results even for
+            // identical finite inputs. Promote the entire norm calculation,
+            // not just its accumulator; cast back only after sqrt.
+            int dtype=dtype_of(n.input(0),0), odtype=dtype_of(n.output(0),0);
+            require(!dtype || !odtype || dtype==odtype,"conflicting ReduceL2 element types");
+            if(!dtype) dtype=odtype;
+            const bool promote=dtype==onnx::TensorProto::FLOAT16;
+            const bool fp32_norm=dtype==onnx::TensorProto::FLOAT ||
+                (!dtype && fp32_only && has_fp32_weights);
             int64_t axis=0,keep=1;
             for(const auto& a:n.attribute()) if(a.name()=="keepdims") keep=a.i();
             require(keep==0 || keep==1,"invalid ReduceL2 keepdims");
             bool explicit_axis=false;
             if(opset_version>=18 && n.input_size()==2) explicit_axis=single_axis(n.input(1),axis);
             else if(axes && axes->ints_size()==1) { axis=axes->ints(0); explicit_axis=true; }
-            if(opset_version>=11 && fp32_only && fp32_norm && explicit_axis) {
+            if(!dtype && !fp32_only)
+                throw std::runtime_error("cannot establish ReduceL2 dtype: "+n.name());
+            if(promote && (opset_version<11 || !explicit_axis))
+                throw std::runtime_error("FP16 ReduceL2 requires opset >=11 and one explicit axis: "+n.name());
+            if(opset_version>=11 && ((fp32_only && fp32_norm) || promote) && explicit_axis) {
                 int rank=rank_of(n.input(0),0);
                 auto orank=ranks.find(n.output(0));
                 if(rank<0 && orank!=ranks.end()) rank=orank->second+static_cast<int>(1-keep);
@@ -348,6 +397,20 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,i
                     auto* a=x->add_attribute(); a->set_name(key); a->set_type(onnx::AttributeProto::INTS);
                     for(auto v:vals) a->add_ints(v);
                 };
+                auto norm_input=n.input(0), norm_output=n.output(0);
+                if(promote) {
+                    norm_input=fresh(base+"_fp32_in");
+                    norm_output=fresh(base+"_fp32_out");
+                    attr_int(node("Cast",{n.input(0)},norm_input),"to",onnx::TensorProto::FLOAT);
+                }
+                auto finish_norm=[&]() {
+                    if(promote) {
+                        attr_int(node("Cast",{norm_output},n.output(0)),"to",onnx::TensorProto::FLOAT16);
+                        ++fp32_norms;
+                    }
+                    ++norms;
+                    ++matmul_norms;
+                };
                 if(dynamic_rank) {
                     // Rank-independent reduction of one explicit axis:
                     // [prefix..., K, suffix...] -> [P,K,S] -> [P,S,K].
@@ -358,7 +421,7 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,i
                     const auto index=constant("_index",{axis}),zero=constant("_zero",{0}),
                         one_dim=constant("_one_dim",{1}),
                         end=constant("_end",{std::numeric_limits<int64_t>::max()});
-                    node("Shape",{n.input(0)},shape);
+                    node("Shape",{norm_input},shape);
                     // Gather with the original index also validates its range.
                     attr_int(node("Gather",{shape,index},count),"axis",0);
                     auto ax=index;
@@ -387,7 +450,7 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,i
                         ones=fresh(base+"_ones"),total=fresh(base+"_sum"),
                         root=fresh(base+"_root"),target=fresh(base+"_target");
                     attr_int(node("Concat",{p,count,s},packed_shape),"axis",0);
-                    node("Reshape",{n.input(0),packed_shape},packed);
+                    node("Reshape",{norm_input,packed_shape},packed);
                     attr_ints(node("Transpose",{packed},z),"perm",{0,2,1});
                     node("Mul",{z,z},sq);
                     attr_int(node("Concat",{count,one_dim},dims),"axis",0);
@@ -400,15 +463,14 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,i
                     node("Sqrt",{total},root);
                     if(keep) attr_int(node("Concat",{prefix,one_dim,suffix},target),"axis",0);
                     else attr_int(node("Concat",{prefix,suffix},target),"axis",0);
-                    node("Reshape",{root,target},n.output(0));
-                    ++norms;
-                    ++matmul_norms;
+                    node("Reshape",{root,target},norm_output);
+                    finish_norm();
                     continue;
                 }
-                auto z=n.input(0);
+                auto z=norm_input;
                 if(!perm.empty()) {
                     z=fresh(base+"_transposed");
-                    attr_ints(node("Transpose",{n.input(0)},z),"perm",perm);
+                    attr_ints(node("Transpose",{norm_input},z),"perm",perm);
                 }
                 const auto sq=fresh(base+"_square"),shape=fresh(base+"_shape"),
                     count=fresh(base+"_count"),dims=fresh(base+"_dims"),
@@ -423,14 +485,13 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,i
                 auto* one=val->mutable_t(); one->set_data_type(onnx::TensorProto::FLOAT);
                 one->add_dims(1); one->add_float_data(1.0f);
                 node("MatMul",{sq,ones},total);
-                const auto root=(!keep || !perm.empty())?fresh(base+"_root"):n.output(0);
+                const auto root=(!keep || !perm.empty())?fresh(base+"_root"):norm_output;
                 node("Sqrt",{total},root);
                 if(!keep) {
-                    if(opset_version>=13) node("Squeeze",{root,constant("_squeeze_axes",{-1})},n.output(0));
-                    else attr_ints(node("Squeeze",{root},n.output(0)),"axes",{-1});
-                } else if(!perm.empty()) attr_ints(node("Transpose",{root},n.output(0)),"perm",inv);
-                ++norms;
-                ++matmul_norms;
+                    if(opset_version>=13) node("Squeeze",{root,constant("_squeeze_axes",{-1})},norm_output);
+                    else attr_ints(node("Squeeze",{root},norm_output),"axes",{-1});
+                } else if(!perm.empty()) attr_ints(node("Transpose",{root},norm_output),"perm",inv);
+                finish_norm();
                 continue;
             }
             const auto square=fresh(n.output(0)+"_zluda_square");

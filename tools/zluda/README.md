@@ -672,3 +672,24 @@ mode (known unsupported cuDNN path). If successful, test XL similarly and
 integrate FP16 L2 promotion only after validation. No new native rewrite
 in this commit. Existing scripts reused; probe edit not executed here.
 Main untouched.
+
+## Combined FP32 pooling and L2 diagnostic succeeds; native L2 integration
+
+FDAT M combined export (12 promoted pools, 24 promoted L2), tile256:
+first2494 ms, mean746.0 ms (3 runs). Five repeated raw runs 735.3–744.0 ms,
+all hash 070bdce80325c741, zero differences in all 3145728 FP16 components.
+Compared with native pool-only 504.1 ms, elapsed time increases ~48%.
+This validates exact repeatability of this input/session, not universal
+correctness, reference fidelity or cross-session determinism.
+Native integration now promotes proven FP16 single-axis ReduceL2 via
+Cast FP32, existing rank-aware/dynamic-rank MatMul norm, Cast FP16 after
+sqrt and final shape restoration. FP32-only DAT2 route retained; no change
+to pooling or deconvolution. Added dtype inference through standard
+same-type data operators and explicit Cast/Constant/metadata. Unknown
+norm type in mixed graph or unsupported FP16 axis schema fails closed;
+no filename inference. New counter fp16_l2_promoted, included in existing
+reduce_l2_matmul_rewritten count. Source reviewed, not built or run here.
+Validate native original M and XL tile256, expecting 24/72 L2 promotions,
+12/36 pool promotions. Compare exact raw outputs across 5 runs and native
+multi-tile smoke; then regress DAT2/HAT and test real images. Larger tiles
+must be revalidated due to additional FP32 intermediates. Main untouched.

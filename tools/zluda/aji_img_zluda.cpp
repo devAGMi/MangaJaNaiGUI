@@ -160,9 +160,9 @@ extern "C" AJI_IMG_EXPORT aji_img_model* aji_img_load(aji_img_ctx* c,const aji_i
         opts.AppendExecutionProvider_CUDA(cuda);
         m->profiling=std::getenv("AJI_ZLUDA_PROFILE")!=nullptr;
         if(m->profiling) opts.EnableProfiling("aji-zluda-profile");
-        int rewritten=0,pools=0,norms=0,deconvs=0,matmul_norms=0,fp32_pools=0;
-        auto model_bytes=rewrite_onnx(p->onnx_path,rewritten,pools,norms,deconvs,matmul_norms,fp32_pools);
-        std::fprintf(stderr,"[AJI-ZLUDA] conv_bias_rewritten=%d global_average_pool_rewritten=%d reduce_l2_rewritten=%d conv_transpose_rewritten=%d reduce_l2_matmul_rewritten=%d fp16_pool_promoted=%d\n",rewritten,pools,norms,deconvs,matmul_norms,fp32_pools);
+        int rewritten=0,pools=0,norms=0,deconvs=0,matmul_norms=0,fp32_pools=0,fp32_norms=0;
+        auto model_bytes=rewrite_onnx(p->onnx_path,rewritten,pools,norms,deconvs,matmul_norms,fp32_pools,fp32_norms);
+        std::fprintf(stderr,"[AJI-ZLUDA] conv_bias_rewritten=%d global_average_pool_rewritten=%d reduce_l2_rewritten=%d conv_transpose_rewritten=%d reduce_l2_matmul_rewritten=%d fp16_pool_promoted=%d fp16_l2_promoted=%d\n",rewritten,pools,norms,deconvs,matmul_norms,fp32_pools,fp32_norms);
         // Opt-in diagnostic: save the exact transformed graph before ORT loads it.
         // Exclusive creation protects existing files; normal inference writes nothing.
         if(const char* dump=std::getenv("AJI_ZLUDA_DUMP_ONNX")) {
