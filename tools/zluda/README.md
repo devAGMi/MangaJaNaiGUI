@@ -238,3 +238,23 @@ build_native.sh PATH_TO_ONNX_PROTO (requires protoc, pkg-config, protobuf
 C++ headers/library, and existing AJI_SRC/ORT_INCLUDE/ORT_LIB). New native
 rewrite and build script have not yet been compiled or tested. Compare the
 original model and previously exported split model with the smoke test.
+
+## Native rewrite validated; experimental CLI connection
+
+Original FP16 model loaded, 351 Conv biases split natively, 97x81 image
+scaled to 194x162 using six tiles, repeat identical, cancellation passed.
+Additional memory after load: 370 MiB. No Python model export required.
+Profile generated; compare against prior pre-split output for parity.
+
+For the first CLI integration, apply patch_cli.py to disposable clean
+MangaJaNaiCLI v0.9.6 and yosh pinned revision
+1c4e80e5f15548c49da5426da0556a02fda10c03. The Rust binding adds backend 5;
+explicit --backend zluda loads libaji_zluda.so directly through Aji::load_file.
+This avoids changing or impersonating the existing libaji dispatcher or
+TensorRT backend. Auto backend selection remains unchanged. ZLUDA's auto tile
+setting uses fixed 256 fallback (not adaptive memory estimation); explicit
+--tile 512 is available. No asynchronous build/even tile flags. Use one
+stream and one device; no concurrent use. Build --no-default-features for
+initial CLI test (JXL output unavailable). The patch is pinned and checks
+anchors before writing but has not been applied/compiled on a real checkout.
+No upstream changes or GUI integration yet.
