@@ -329,3 +329,21 @@ Rebuild with build_native.sh and test original HAT_MODEL with patched
 ZLUDA and both shims. This native pooling implementation has not yet been
 compiled or tested. Compare original and diagnostic model results, profile
 operators and validate full images before claiming broad compatibility.
+
+## Native HAT and real-image MangaJaNai FP32 validation
+
+Original HAT_L FP32 model now completes native rewrite (306 Conv biases,
+72 GlobalAveragePool nodes), 64x64 RGB -> 256x256, first run 7481 ms,
+261.4 ms mean for two timed runs. Profile generated but not yet inspected.
+Patched cuBLAS and existing architecture/host callback shims used.
+MangaJaNai 1200p 2x ESRGAN 70k FP32 export confirmed by CLI model-info:
+16703171 FP32 elements, zero FP16/BF16. Real image FP16 and FP32 PNGs
+both grayscale 2852x4096: 94.6055% identical pixels, MAE 0.05530/255,
+RMSE 0.24366, PSNR 60.395 dB, max absolute delta 18; 99.9th percentile
+absolute delta 2. Precision is unlikely to explain the prior visual
+mismatch for this example. Earlier PTH JPEG and ONNX PNG are 1426x2048,
+so compare same input, final dimensions, preprocessing, tiling and resize
+algorithm before drawing conclusions about PTH parity. CLI v0.9.6 uses
+linear-light Dot Gain resize for grayscale, Lanczos3 for color, and native
+size by default. Explicit single-model chains disable auto levels by default.
+No production compatibility claims for other architectures or HAT tile sizes.
