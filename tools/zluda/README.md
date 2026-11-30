@@ -508,3 +508,20 @@ image tile. Retain nonfinite rejection. Test FDAT M256 and XL128 only;
 if successful test larger tiles incrementally. Do not change global default
 or claim production-safe tile limits until real-image tests and memory
 measurement. Main untouched.
+
+## FDAT mixed L2 did not resolve nonfinite output
+
+User exported M (24 promoted L2) and XL (72 promoted L2). M tile256 and
+XL tile128 still fail specifically during zero-input warmup. FP32 norm
+accumulation alone is insufficient. No further speculative graph rewrite.
+New optional AJI_ZLUDA_DUMP_ONNX saves exact rewritten model before ORT
+initialization using exclusive creation. trace_nonfinite.py reproduces
+full zero-input graph in Python ORT CUDA (same 1.19.2/HEURISTIC/disabled
+optimizations), samples floating intermediate outputs, then traces bad
+ancestors using dependency-closure subgraphs; can resume by tensor name.
+Subgraph pruning can change execution/memory/provider placement, so a
+candidate boundary is not definitive and may not reproduce. CPU reference
+optional; CPU FP16 support may be incomplete. No claim of GPU-only probe
+placement. Scripts and C++ changes source-reviewed, not executed here.
+Normal backend behavior unchanged; retain finite-output guard. Test M256
+first on original model dump. Main untouched.
