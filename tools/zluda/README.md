@@ -294,3 +294,18 @@ Both tested MangaJaNai ONNX files report identical weight counts: fp16
 output MD5 therefore does not establish FP32/FP16 parity. Verify model
 hashes and use original PyTorch checkpoint (not upcast FP16 weights) for a
 true FP32 export and controlled quality comparison.
+
+## HAT Sgeam progress and next diagnostic
+
+Patched cuBLAS allowed HAT_L FP32 to pass /patch_embed/Transpose; next failure
+is GlobalAveragePool at cudnnCreatePoolingDescriptor, status 3000. Pooling
+is not implemented in the tested ZLUDA cuDNN layer. export_pool_mean.py is a
+standalone diagnostic that rewrites only verified spatial ranks to ReduceMean
+(axes 2..rank-1, keepdims=1), handling opset 18 axes input vs earlier attribute.
+Original file unchanged. Use with patched ZLUDA and existing native Conv
+rewrite; not yet GPU-tested. No permanent backend pooling change yet.
+export_pth_fp32.py exports original ESRGAN model via CPU Spandrel/PyTorch,
+checks ONNX dtype and compares raw CPU outputs at two sizes before publishing.
+Loaded state dtype alone is not proof of the original serialized checkpoint
+precision; inspect checkpoint if needed. These scripts have not been run on
+user models. Main remains unchanged.
