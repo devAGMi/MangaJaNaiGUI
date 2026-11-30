@@ -380,3 +380,25 @@ select a cuDNN kernel; no GPU validation of this change yet. New counter
 reduce_l2_rewritten. Rebuild only native backend; test DAT2 and regress HAT.
 User inventory also contains four 4x FDAT FP16 models (M/XL, denoise/detail)
 not yet benchmarked, and no 2x IllustrationJaNai models in reported list.
+
+## DAT2 ReduceSum and FDAT ConvTranspose diagnostics
+
+Both DAT2 FP32 variants reach the lowered ReduceSum (36 L2 nodes) but
+fail with cudaErrorSymbolNotFound. All four FDAT FP16 variants reach
+/upsampler/upsampler.0/ConvTranspose and fail at
+cudnnFindConvolutionBackwardDataAlgorithmEx (status 3000). FDAT M rewrites
+2 Conv biases, 12 pools, 24 L2; XL rewrites 2 Conv biases, 36 pools, 72 L2.
+The exact missing CUDA symbol and actual FDAT ConvTranspose parameters are
+not yet known.
+
+export_dat2_fdat.py provides separate offline diagnostics before native
+integration. DAT2: explicit single-axis FP32 ReduceL2 -> square, ReduceMean,
+shape-derived scalar count, multiply, sqrt. FDAT: only constant nonoverlap
+square kernel=stride, zero padding/output padding, group=1, dilation=1
+ConvTranspose -> 1x1 Conv + DepthToSpace CRD + optional broadcast bias.
+Other schemas fail with details; original files remain untouched. The
+existing native backend is unchanged. test_dat2_fdat.py checks synthetic
+CPU FP32 parity across supported opsets/axes and rectangular deconvolution
+inputs with/without bias. These scripts are source-reviewed, not executed
+here; run tests in .venv-export before using actual models. FP16 rounding,
+GPU placement and later operator support remain unverified.
