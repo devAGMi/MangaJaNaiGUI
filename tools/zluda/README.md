@@ -620,3 +620,26 @@ when available; no assumption that ZLUDA honors it. Optional profiles.
 Python probe bypasses tiling and byte conversion; input pattern resembles
 smoke, not guaranteed identical preprocessing. Not executed here. No
 native backend edits, no tolerance change. Main untouched.
+
+## Raw FDAT repeat and ORT deterministic-mode results
+
+FDAT M tile256 exact rewritten graph, ORT1.19.2 CUDA: default runs 2/3
+vs first differ in 1910581/1895690 of 3145728 FP16 values, MAE
+0.000388619446/0.000384506338, max 0.0109863281/0.0107421875;
+no differences above 4/255, all outputs finite. ~504 ms each. ORT
+use_deterministic_compute=True fails at first spatial ReduceMean with
+cudnnCreateReduceTensorDescriptor NOT_SUPPORTED (3000). Do not enable
+this option globally. The mismatch occurs before tiling/uint8 conversion.
+
+ROCm 7.13 documentation describes ROCBLAS_DEFAULT_ATOMICS_MODE=0 to
+forbid atomics by default (already default, explicit API may override):
+https://rocm.docs.amd.com/projects/rocBLAS/en/7.13.0-preview/conceptual/rocblas-design-notes.html
+ZLUDA v7-preview.21 zluda_blas/src/impl.rs creates a rocBLAS handle; no
+atomics-mode call found in that file. Setting the env var is a diagnostic,
+not a fix or proof of backend-wide determinism. New probe_repeat_nodes.py
+checks full graph raw repeat first and probes first six typed ReduceMean/
+ReduceSum/ReduceL2 candidates, comparing data input/output hashes over
+repeated runs of dependency-closure graphs. Candidate only: graph extraction
+may alter scheduling/provider placement. No native algorithm changes.
+Script source-reviewed, not executed here. Use current FDAT_REPEAT_DUMP,
+not the pre-pooling-fix dump. Main untouched.
