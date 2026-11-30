@@ -222,8 +222,46 @@ extern "C" AJI_IMG_EXPORT void aji_img_destroy(aji_img_ctx** p) {
     for(auto m:(*p)->models) delete m;
     delete *p; *p=nullptr;
 }
-// Optional ABI calls: deliberately report unsupported rather than fabricate
-// memory estimates or reset a CUDA context still owned by ORT.
+// Do not reset a CUDA context still owned by ORT.
 extern "C" AJI_IMG_EXPORT int aji_img_release_device(int,uint64_t) {return AJI_IMG_ERR;}
-extern "C" AJI_IMG_EXPORT int aji_img_memory_get(aji_img_ctx*,aji_img_model*,aji_img_memory*) {return AJI_IMG_ERR;}
+extern "C" AJI_IMG_EXPORT int aji_img_memory_get(aji_img_ctx* c,aji_img_model* m,aji_img_memory* out) {
+    if(!c || !out || (m && m->ctx!=c)) return AJI_IMG_ERR_ARGS;
+    std::lock_guard<std::mutex> l(serial);
+    *out={};
+    try {
+        int dev=0;
+        auto get=driver<int(*)(int*,int)>("cuDeviceGet");
+        auto retain=driver<int(*)(void**,int)>("cuDevicePrimaryCtxRetain");
+        auto release=driver<int(*)(int)>("cuDevicePrimaryCtxRelease_v2");
+        auto push=driver<int(*)(void*)>("cuCtxPushCurrent_v2");
+        auto pop=driver<int(*)(void**)>("cuCtxPopCurrent_v2");
+        auto mem=driver<int(*)(size_t*,size_t*)>("cuMemGetInfo_v2");
+        check(get(&dev,c->ordinal),"cuDeviceGet");
+        void* ctx=nullptr;
+        check(retain(&ctx,dev),"cuDevicePrimaryCtxRetain");
+        int push_rc=push(ctx);
+        size_t free_bytes=0,total_bytes=0;
+        int mem_rc=0,pop_rc=0;
+        if(!push_rc) {
+            mem_rc=mem(&free_bytes,&total_bytes);
+            void* previous=nullptr;
+            pop_rc=pop(&previous);
+        }
+        int release_rc=release(dev);
+        check(push_rc,"cuCtxPushCurrent_v2");
+        check(mem_rc,"cuMemGetInfo_v2");
+        check(pop_rc,"cuCtxPopCurrent_v2");
+        check(release_rc,"cuDevicePrimaryCtxRelease_v2");
+        if(!total_bytes || free_bytes>total_bytes)
+            throw std::runtime_error("invalid device memory values");
+        out->device_free=free_bytes;
+        out->device_total=total_bytes;
+        // ORT owns allocations; per-model weights/activations/buffers remain
+        // unmeasured (zero, not estimates). Not suitable for auto tile sizing.
+        c->error.clear();
+        return AJI_IMG_OK;
+    } catch(const std::exception& e) {
+        c->error=e.what(); return AJI_IMG_ERR;
+    }
+}
 extern "C" AJI_IMG_EXPORT int aji_img_native_probe(aji_img_ctx*,const aji_img_model_params*,aji_img_memory*) {return AJI_IMG_ERR;}

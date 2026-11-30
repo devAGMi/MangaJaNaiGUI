@@ -174,7 +174,7 @@ The CUDA provider resolved its dependencies with the existing ROCm/ZLUDA
 paths. With both preload shims and the exported split model, native_probe
 completed two FP16 64x64 -> 128x128 runs in 2.21017 and 0.0672083 s.
 Both runs returned finite, bit-identical outputs. Profile file generated;
-provider counts not yet independently inspected. Use inspect_profile.py
+provider counts subsequently confirmed in the following milestone. Use inspect_profile.py
 PROFILE --expect-conv 702 to verify the two runs' convolution placement and
 review CPU node tensor shapes. The native test uses different synthetic input
 from the earlier Python comparison. Python is still used for model export
@@ -199,6 +199,23 @@ tiles, repeat output equality, and cancellation; writes a PPM file.
 Set AJI_ZLUDA_PROFILE=1 to flush ORT profiling on model release. Inspect
 profile with inspect_profile.py (do not use the earlier 702 count for the
 multi-tile smoke test). Build with g++ and the same NuGet SDK and shims.
-Prototype is not compiled/tested yet. No dispatcher, CLI or GUI edits;
+Prototype subsequently passed the first hardware smoke test. No dispatcher, CLI or GUI edits;
 no native bias rewrite, memory accounting, device reset or concurrent use.
 Do not treat all models as validated; review profile before integration.
+
+## Image ABI smoke test and memory diagnostics
+
+The RX 5700 XT reports 8573157376 bytes of VRAM and PCI-based ID
+9223372036854776576. The first direct ABI smoke test passed on gfx1010:
+97x81 RGB -> 194x162, 64x64 tiles, 32 overlap, six tiles (3 columns x 2
+rows), byte-identical repeat output, cancellation propagated. PPM is valid
+RGB with the expected dimensions. Visual/numerical seam parity has not
+been established. The expected profile for this original test is 14 model
+runs (one discovery, six + six tiles, one cancelled after its first tile),
+4914 Conv executions if the same 351-Conv model is used. Inspect actual
+profile to confirm. New memory diagnostic uses driver primary-context
+retain/push/mem-info/pop/release and reports device-wide free/total only.
+No per-model allocation estimates or device reset yet. The smoke test
+accepts an optional tile size 64..512 and prints memory before load, after
+load, after upscale and after release. New code is not hardware-tested.
+Do not use zeroed model memory fields for automatic tile sizing.
