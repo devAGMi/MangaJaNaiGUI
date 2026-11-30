@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <utility>
 #include <functional>
+#include <initializer_list>
+#include <limits>
 
 namespace {
 void require(bool ok,const char* message) { if(!ok) throw std::runtime_error(message); }
@@ -107,6 +109,64 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools) {
             if(out_rank!=ranks.end()) {
                 require(rank<0 || rank==out_rank->second,"conflicting GlobalAveragePool ranks");
                 rank=out_rank->second;
+            }
+            if(rank<0 && opset_version>=10) {
+                // Rank-independent lowering for valid GlobalAveragePool inputs:
+                // [N,C,spatial...] -> [N*C,product(spatial)] -> mean over axis 1
+                // -> [N,C,1,...,1]. Only shape vectors are manipulated here.
+                const auto base=n.output(0)+"_zluda_pool";
+                auto constant=[&](const std::string& suffix,std::initializer_list<int64_t> values) {
+                    auto name=fresh(base+suffix);
+                    auto* t=g->add_initializer();
+                    t->set_name(name); t->set_data_type(onnx::TensorProto::INT64);
+                    t->add_dims(static_cast<int64_t>(values.size()));
+                    for(auto v:values) t->add_int64_data(v);
+                    return name;
+                };
+                auto node=[&](const char* op,std::initializer_list<std::string> in,const std::string& out) {
+                    auto* x=g->add_node();
+                    x->set_name(fresh(out+"_node")); x->set_op_type(op);
+                    for(const auto& v:in) x->add_input(v);
+                    x->add_output(out);
+                    return x;
+                };
+                auto attr_int=[](onnx::NodeProto* x,const char* name,int64_t value) {
+                    auto* a=x->add_attribute();
+                    a->set_name(name); a->set_type(onnx::AttributeProto::INT); a->set_i(value);
+                };
+                const auto indices=constant("_nc_indices",{0,1});
+                const auto starts=constant("_starts",{2});
+                const auto ends=constant("_ends",{std::numeric_limits<int64_t>::max()});
+                const auto axis0=constant("_axis0",{0});
+                const auto one=constant("_one",{1});
+                const auto shape=fresh(base+"_shape");
+                const auto nc=fresh(base+"_nc");
+                const auto spatial=fresh(base+"_spatial");
+                const auto zero=fresh(base+"_zero");
+                const auto ones=fresh(base+"_ones");
+                const auto target=fresh(base+"_target");
+                const auto flat=fresh(base+"_flat");
+                const auto reduced=fresh(base+"_mean");
+                node("Shape",{n.input(0)},shape);
+                attr_int(node("Gather",{shape,indices},nc),"axis",0);
+                node("Slice",{shape,starts,ends,axis0},spatial);
+                node("Sub",{spatial,spatial},zero);
+                node("Add",{zero,one},ones);
+                attr_int(node("Concat",{nc,ones},target),"axis",0);
+                attr_int(node("Flatten",{n.input(0)},flat),"axis",2);
+                if(opset_version>=18) {
+                    const auto axis1=constant("_axis1",{1});
+                    attr_int(node("ReduceMean",{flat,axis1},reduced),"keepdims",1);
+                } else {
+                    auto* mean=node("ReduceMean",{flat},reduced);
+                    attr_int(mean,"keepdims",1);
+                    auto* axes=mean->add_attribute();
+                    axes->set_name("axes"); axes->set_type(onnx::AttributeProto::INTS);
+                    axes->add_ints(1);
+                }
+                node("Reshape",{reduced,target},n.output(0));
+                ++pools;
+                continue;
             }
             if(rank<3 || rank>32)
                 throw std::runtime_error("cannot establish spatial rank of GlobalAveragePool: "+n.name());

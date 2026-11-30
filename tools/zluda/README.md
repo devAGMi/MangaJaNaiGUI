@@ -352,3 +352,17 @@ HAT profile inspection: user reports status=native_cuda_profile_confirmed.
 This confirms CUDA nodes present, no CPU Conv and no unexpected providers;
 no expected Conv count specified and individual CPU operators not supplied.
 Do not infer all image operators run on GPU from this status alone.
+
+## DAT2 unknown-rank pooling fallback
+
+Both DAT2 FP32 variants stopped during native rewrite at channel_interaction
+GlobalAveragePool: rank could not be established statically. HAT still
+passes 64x64 (261.9 ms mean). For unknown rank and opset >=10, the new
+lowering uses Flatten(axis=2), ReduceMean(axis=1, keepdims=1), and Reshape
+with [N,C,1,...,1] assembled from the runtime shape. This preserves valid
+GlobalAveragePool semantics without guessing spatial rank; known-rank path
+unchanged. Handles pre-18 and >=18 ReduceMean axes. Positive image dimensions
+assumed, as in the existing image inference path. Native fallback not yet
+compiled or GPU-tested; shape operators or later DAT2 nodes may expose
+additional issues. Test both original DAT2 models and HAT regression.
+Only three FP32 results received; check extracted FP16 filenames separately.
