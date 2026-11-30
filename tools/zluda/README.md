@@ -124,3 +124,7 @@ initialization rejected CPU-assigned nodes before inference. Test with
 `mixed_execution` is diagnostic only and does not establish GPU-only support.
 Use `--verbose-placement` to inspect provider assignments. Real model numerical
 accuracy and FP16 execution remain unverified.
+
+## Host callback diagnostic
+
+The FP16 RRDB model with 351 rewritten Conv biases created a mixed-provider session, but failed at cudaLaunchHostFunc(ReleaseCpuBufferCallback), CUDA status 801. ZLUDA v7-preview.21 does not implement cuLaunchHostFunc. `host_callback_fix.c` is a diagnostic synchronous substitute limited to calls and callbacks from the ORT CUDA provider ELF. Build with `cc -shared -fPIC -O2 tools/zluda/host_callback_fix.c -o libzluda_host_fix.so -ldl`. Preload alongside the local architecture shim and provide ROCm's lib directory before Python starts. Do not use in graph capture or concurrent inference. No hardware validation yet; this does not implement general asynchronous CUDA callback semantics.
