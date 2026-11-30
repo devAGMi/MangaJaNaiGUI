@@ -279,3 +279,18 @@ ZLUDA runtime with patched libcublas.so aliases, never replace the working
 installation. Confirm ORT imports cublasSgeam before testing. This patch is
 source-reviewed, not yet compiled or GPU-tested. Other HAT operators may
 still require additional support. Main and upstream repositories untouched.
+
+### Sgeam build and MangaJaNai precision check
+
+User compiled patched libcublas.so successfully. ldd resolves rocBLAS 5,
+HIP 7, hipBLASLt and other dependencies from ROCm 7.13.0 without missing
+libraries. Actual HAT inference and symbol binding remain unverified.
+Test using a separate copy of the v7-preview.21 runtime, patched libcublas
+and its 11/12/13 aliases, and existing architecture/host callback shims.
+Use a 64x64 CLI bench before attempting a full illustration.
+
+Both tested MangaJaNai ONNX files report identical weight counts: fp16
+16703172, fp32 4, bf16 0; both have dominant FP16 precision. Identical
+output MD5 therefore does not establish FP32/FP16 parity. Verify model
+hashes and use original PyTorch checkpoint (not upcast FP16 weights) for a
+true FP32 export and controlled quality comparison.
