@@ -181,3 +181,24 @@ from the earlier Python comparison. Python is still used for model export
 and diagnostic profile inspection, not native inference. The full libaji
 backend, native model rewrite, tiling, VRAM reporting and CLI integration
 remain pending.
+
+## Native provider verified; standalone image ABI prototype
+
+Native profile confirms 2776 CUDA executions, including all 702 Conv runs,
+and 12 CPU executions. CPU Gather, Mul and Unsqueeze operate only on int64
+scalars or shape vectors of length 1 or 4. No image tensors on CPU in this
+profile. The diagnostic stage is complete for this tested model.
+
+`aji_img_zluda.cpp` implements an isolated prototype of the still-image ABI
+against upstream v0.33.0 headers and reuses upstream core/tiling.cpp and
+core/half.h without copying them. It proposes backend enum 5 and loads
+pre-split FP16/FP32 ONNX models, with serial runs, fixed tiles, reflect
+padding, blending and progress/cancel callbacks. `aji_zluda_smoke.cpp`
+links directly to the backend, tests a 97x81 RGB input at 2x with 64x64
+tiles, repeat output equality, and cancellation; writes a PPM file.
+Set AJI_ZLUDA_PROFILE=1 to flush ORT profiling on model release. Inspect
+profile with inspect_profile.py (do not use the earlier 702 count for the
+multi-tile smoke test). Build with g++ and the same NuGet SDK and shims.
+Prototype is not compiled/tested yet. No dispatcher, CLI or GUI edits;
+no native bias rewrite, memory accounting, device reset or concurrent use.
+Do not treat all models as validated; review profile before integration.
