@@ -20,13 +20,14 @@ def arguments():
     p.add_argument("--runtime-dir", action="append", default=[], type=Path,
                    help="Additional compatible ROCm/CUDA library directory (repeatable)")
     p.add_argument("--audit-library", type=Path, help="Optional ZLUDA LD_AUDIT library")
+    p.add_argument("--trace-dir", type=Path, help="Enable ZLUDA driver tracing to this directory")
     p.add_argument("--model", type=Path, help="ONNX image model; default is a synthetic Conv")
     p.add_argument("--size", type=int, default=64, help="Dynamic image height and width")
     p.add_argument("--device", type=int, default=0)
     p.add_argument("--conv-algo", choices=("HEURISTIC", "DEFAULT", "EXHAUSTIVE"),
                    default="HEURISTIC", help="cuDNN convolution algorithm selection")
-    p.add_argument("--bias-mode", choices=("split", "none", "original"), default="split",
-                   help="Synthetic Conv bias: split into Add, omit, or keep original")
+    p.add_argument("--bias-mode", choices=("split", "none", "original", "add-only"), default="split",
+                   help="Synthetic Conv bias mode, or isolated broadcast Add")
     p.add_argument("--split-conv-bias", action="store_true",
                    help="For a real model, split top-level 2D Conv constant bias into Add in memory")
     p.add_argument("--allow-cpu-nodes", action="store_true",
@@ -44,20 +45,22 @@ def mapped_paths():
     return paths
 
 
-def require_zluda(driver):
+def require_zluda(driver, trace=False):
     expected = driver.resolve(strict=True)
     paths = mapped_paths()
     if expected not in paths:
         raise RuntimeError("ZLUDA driver is not mapped: " + str(expected))
-    others = [str(p) for p in paths if p.name.startswith("libcuda.so") and p != expected]
+    allowed = {expected}
+    if trace:
+        allowed.add((driver.parent / "trace" / "libcuda.so.1").resolve(strict=True))
+    others = [str(p) for p in paths if p.name.startswith("libcuda.so") and p not in allowed]
     if others:
         raise RuntimeError("Conflicting CUDA driver mappings: " + ", ".join(others))
     print("cuda_driver=" + str(expected), flush=True)
 
 
-def driver_probe(driver, index):
+def driver_probe(driver, index, trace=False):
     api = ctypes.CDLL("libcuda.so.1")
-    require_zluda(driver)
     for name, types in [
         ("cuInit", [ctypes.c_uint]),
         ("cuDeviceGetCount", [ctypes.POINTER(ctypes.c_int)]),
@@ -74,6 +77,7 @@ def driver_probe(driver, index):
             raise RuntimeError(f"{name} failed: CUDA status {code}")
 
     check("cuInit", 0)
+    require_zluda(driver, trace)
     count = ctypes.c_int()
     check("cuDeviceGetCount", ctypes.byref(count))
     if not 0 <= index < count.value:
@@ -101,6 +105,9 @@ def synthetic_model(bias_mode):
             bias.reshape(1, 3, 1, 1) if bias_mode == "split" else bias, "bias"))
     if bias_mode == "split":
         nodes.append(helper.make_node("Add", [conv_output, "bias"], ["output"]))
+    if bias_mode == "add-only":
+        nodes = [helper.make_node("Add", ["input", "bias"], ["output"])]
+        initializers = [numpy_helper.from_array(bias.reshape(1, 3, 1, 1), "bias")]
     graph = helper.make_graph(
         nodes,
         "zluda_conv_probe",
@@ -186,7 +193,7 @@ def provider_counts(events):
 def worker(args):
     driver = args.zluda_dir / "libcuda.so.1"
     # Keep the handle alive until the ORT session has completed.
-    api = driver_probe(driver, args.device)
+    api = driver_probe(driver, args.device, bool(args.trace_dir))
     import numpy as np
     import onnxruntime as ort
 
@@ -204,7 +211,7 @@ def worker(args):
 
     with tempfile.TemporaryDirectory(prefix="mangajanai-zluda-") as tmp:
         options = ort.SessionOptions()
-        if args.split_conv_bias or (not args.model and args.bias_mode == "split"):
+        if args.split_conv_bias or (not args.model and args.bias_mode in ("split", "add-only")):
             # ORT graph fusions may otherwise merge Add back into Conv.
             options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
         options.enable_profiling = True
@@ -220,7 +227,7 @@ def worker(args):
         session.disable_fallback()
         if CUDA not in session.get_providers():
             raise RuntimeError("CUDA provider failed to initialize (CPU fallback rejected)")
-        require_zluda(driver)
+        require_zluda(driver, bool(args.trace_dir))
         inputs = session.get_inputs()
         if len(inputs) != 1:
             raise RuntimeError("Probe supports models with exactly one image input")
@@ -238,14 +245,14 @@ def worker(args):
                                  for x in result):
                 raise RuntimeError("Inference produced empty, nonnumeric or nonfinite output")
             if not args.model:
-                np.testing.assert_allclose(result[0], data * 2 + (0 if args.bias_mode == "none" else 0.125),
+                np.testing.assert_allclose(result[0], data * (1 if args.bias_mode == "add-only" else 2) + (0 if args.bias_mode == "none" else 0.125),
                                            rtol=1e-5, atol=1e-6)
             print(f"run={run+1} seconds={time.perf_counter()-start:.3f} "
                   f"output={[x.shape for x in result]}", flush=True)
         profile = session.end_profiling()
         counts = provider_counts(json.loads(Path(profile).read_text()))
         print("profile_providers=" + json.dumps(counts, sort_keys=True), flush=True)
-        require_zluda(driver)
+        require_zluda(driver, bool(args.trace_dir))
         if not counts.get(CUDA):
             raise RuntimeError("No CUDA node execution recorded in ONNX Runtime profile")
         other = {k: v for k, v in counts.items() if k != CUDA}
@@ -278,6 +285,22 @@ def main():
         if not audit.is_file():
             raise RuntimeError("LD_AUDIT library is not a file")
         env["LD_AUDIT"] = str(audit) + (":" + env["LD_AUDIT"] if env.get("LD_AUDIT") else "")
+    # Select only the driver tracing shim, leaving cuDNN/cuBLAS on the tested paths.
+    if args.trace_dir:
+        trace_lib = zluda / "trace" / "libcuda.so.1"
+        if not trace_lib.is_file():
+            raise RuntimeError(f"Missing ZLUDA driver trace shim: {trace_lib}")
+        log_dir = args.trace_dir.resolve()
+        log_dir.mkdir(parents=True, exist_ok=True)
+        env["ZLUDA_CUDA_LIB"] = str(driver)
+        env["ZLUDA_LOG_DIR"] = str(log_dir)
+        # Put only the CUDA driver shim in a temporary search directory: other trace
+        # libraries may load NVIDIA implementations rather than ZLUDA ones.
+        with tempfile.TemporaryDirectory(prefix="zluda-trace-loader-") as tmp:
+            for name in ("libcuda.so", "libcuda.so.1"):
+                Path(tmp, name).symlink_to(trace_lib)
+            env["LD_LIBRARY_PATH"] = tmp + ":" + env["LD_LIBRARY_PATH"]
+            return subprocess.call([sys.executable, str(Path(__file__).resolve()), *sys.argv[1:], "--worker"], env=env)
     # The ELF loader reads LD_LIBRARY_PATH at process startup.
     return subprocess.call([sys.executable, str(Path(__file__).resolve()), *sys.argv[1:], "--worker"],
                            env=env)

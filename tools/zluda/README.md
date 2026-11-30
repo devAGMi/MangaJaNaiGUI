@@ -61,6 +61,15 @@ For real models, --split-conv-bias rewrites top-level 2D Conv with constant
 bias in memory, preserving the original file. It is experimental and does
 not handle nested subgraphs or dynamic bias. This is not full compatibility.
 
+Hardware validation: RX 5700 XT, ROCm 7.13.0, ZLUDA v6 and ORT 1.19.2
+passed the bias-free Conv twice with correct numerical output and CUDA-only
+profiling. Split Conv + Add failed at Add with cudaErrorUnknown.
+Use --bias-mode add-only to isolate the CUDA elementwise kernel and
+--trace-dir /path/to/logs to collect driver tracing (PTX, compiler logs,
+CUDA return codes) using ZLUDA's supplied trace shim. Do not treat an empty
+PTX log by itself as proof of missing PTX. Compare v6 and a newer preview
+in separate directories, leaving all other dependencies unchanged.
+
 After the synthetic convolution passes, try a real MangaJaNai ONNX model:
 
 ~~~sh
