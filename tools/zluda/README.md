@@ -78,9 +78,9 @@ python tools/zluda/probe.py --zluda-dir "$HOME/zluda" \
 ~~~
 
 Start with an FP32 or FP16 RGB NCHW model, preferably ESRGAN, and use a size
-compatible with the model's constraints. The probe uses deterministic random
-input, not image files, and runs twice. It does not upscale archives or save
-images. It checks the CUDA driver mapping from /proc/self/maps, device
+compatible with the model's constraints. The probe uses deterministic random input by default, optionally accepts
+an RGB image via --image (Pillow), and runs twice. It does not upscale archives.
+--save-output saves raw input/output arrays in a new NPZ file. It checks the CUDA driver mapping from /proc/self/maps, device
 initialization, CUDA EP initialization, actual profiled node execution and
 finite outputs; the synthetic Conv also checks numerical correctness.
 For real models finite output alone does not establish numerical equivalence.
@@ -122,9 +122,23 @@ The real model rewrite split 351 Conv biases. Strict GPU-only session
 initialization rejected CPU-assigned nodes before inference. Test with
 `--allow-cpu-nodes` and inspect `profile_operators` and `profile_cpu_nodes`;
 `mixed_execution` is diagnostic only and does not establish GPU-only support.
-Use `--verbose-placement` to inspect provider assignments. Real model numerical
-accuracy and FP16 execution remain unverified.
+Use `--verbose-placement` to inspect provider assignments. Real model numerical accuracy remained unverified at this stage.
 
 ## Host callback diagnostic
 
-The FP16 RRDB model with 351 rewritten Conv biases created a mixed-provider session, but failed at cudaLaunchHostFunc(ReleaseCpuBufferCallback), CUDA status 801. ZLUDA v7-preview.21 does not implement cuLaunchHostFunc. `host_callback_fix.c` is a diagnostic synchronous substitute limited to calls and callbacks from the ORT CUDA provider ELF. Build with `cc -shared -fPIC -O2 tools/zluda/host_callback_fix.c -o libzluda_host_fix.so -ldl`. Preload alongside the local architecture shim and provide ROCm's lib directory before Python starts. Do not use in graph capture or concurrent inference. No hardware validation yet; this does not implement general asynchronous CUDA callback semantics.
+The FP16 RRDB model with 351 rewritten Conv biases created a mixed-provider session, but failed at cudaLaunchHostFunc(ReleaseCpuBufferCallback), CUDA status 801. ZLUDA v7-preview.21 does not implement cuLaunchHostFunc. `host_callback_fix.c` is a diagnostic synchronous substitute limited to calls and callbacks from the ORT CUDA provider ELF. Build with `cc -shared -fPIC -O2 tools/zluda/host_callback_fix.c -o libzluda_host_fix.so -ldl`. Preload alongside the local architecture shim and provide ROCm's lib directory before Python starts. Do not use in graph capture or concurrent inference. The following hardware test validated this specific ORT callback; this does not implement general asynchronous CUDA callback semantics.
+
+## First full FP16 inference on gfx1010
+
+With ZLUDA v7-preview.21, the architecture shim, host callback shim, HEURISTIC,
+351 split Conv biases and --allow-cpu-nodes, a MangaJaNai 2x FP16 model
+completed two runs (64x64 RGB -> 128x128 RGB): 0.628 s and 0.069 s.
+The profile recorded 2776 CUDA and 12 CPU node executions across both runs.
+All 702 Conv, 888 Add, 558 LeakyRelu and 552 Concat executions used CUDA.
+CPU executed only Gather, Mul and Unsqueeze (six unique nodes); their names
+suggest shape processing, but this does not prove GPU-only execution or
+numerical accuracy. --compare-cpu compares against the original unmodified
+model on CPU EP, which may promote FP16 operations internally or reject the
+model. The metrics are diagnostic (raw MAE, max error, RMSE and PSNR with peak
+1), not an automatic quality certification. --save-output preserves raw
+arrays, not clipped images. --image assumes RGB normalized to [0,1].

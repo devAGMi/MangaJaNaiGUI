@@ -30,6 +30,10 @@ def arguments():
                    help="Synthetic Conv bias mode, or isolated broadcast Add")
     p.add_argument("--split-conv-bias", action="store_true",
                    help="For a real model, split top-level 2D Conv constant bias into Add in memory")
+    p.add_argument("--compare-cpu", action="store_true",
+                   help="Compare real model output to the unmodified model using CPU EP")
+    p.add_argument("--image", type=Path, help="Optional RGB image resized to the probe input dimensions (requires Pillow)")
+    p.add_argument("--save-output", type=Path, help="Save raw input/output arrays as NPZ; include CPU output if available")
     p.add_argument("--verbose-placement", action="store_true",
                    help="Show ONNX Runtime node assignment diagnostics")
     p.add_argument("--allow-cpu-nodes", action="store_true",
@@ -202,6 +206,8 @@ def worker(args):
     print(f"onnxruntime={ort.__version__} available={ort.get_available_providers()}", flush=True)
     if CUDA not in ort.get_available_providers():
         raise RuntimeError("Install a CUDA-enabled ONNX Runtime build, not the CPU-only package")
+    if args.compare_cpu and not args.model:
+        raise RuntimeError("--compare-cpu requires --model")
     if args.split_conv_bias and not args.model:
         raise RuntimeError("--split-conv-bias requires --model")
     if args.model:
@@ -243,8 +249,16 @@ def worker(args):
         if meta.type not in dtypes:
             raise RuntimeError(f"Unsupported input dtype: {meta.type}; use fp32/fp16")
         shape = input_shape(meta.shape, args.size)
-        data = np.random.default_rng(0).random(shape, dtype=np.float32).astype(dtypes[meta.type])
+        if args.image:
+            from PIL import Image
+            with Image.open(args.image) as image:
+                image = image.convert("RGB").resize((shape[3], shape[2]), Image.Resampling.BICUBIC)
+                data = (np.asarray(image, dtype=np.float32) / 255).transpose(2, 0, 1)[None]
+            data = np.ascontiguousarray(data, dtype=dtypes[meta.type])
+        else:
+            data = np.random.default_rng(0).random(shape, dtype=np.float32).astype(dtypes[meta.type])
         print(f"session_seconds={time.perf_counter()-start:.3f} input={shape} dtype={meta.type}", flush=True)
+        first = None
         for run in range(2):
             start = time.perf_counter()
             result = session.run(None, {meta.name: data})
@@ -256,6 +270,10 @@ def worker(args):
                                            rtol=1e-5, atol=1e-6)
             print(f"run={run+1} seconds={time.perf_counter()-start:.3f} "
                   f"output={[x.shape for x in result]}", flush=True)
+            if first is None:
+                first = [x.copy() for x in result]
+            else:
+                print("repeat_max_abs=" + json.dumps([float(np.max(np.abs(a.astype(np.float64)-b.astype(np.float64)))) for a,b in zip(first,result)]), flush=True)
         profile = session.end_profiling()
         events = json.loads(Path(profile).read_text())
         counts = provider_counts(events)
@@ -284,6 +302,44 @@ def worker(args):
         if other and not args.allow_cpu_nodes:
             raise RuntimeError(f"Unexpected non-CUDA node execution: {other}")
         print("status=" + ("mixed_execution" if other else "gpu_probe_passed"), flush=True)
+        cpu_result = None
+        if args.compare_cpu:
+            try:
+                ref_options = ort.SessionOptions()
+                ref_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+                ref_options.log_severity_level = 3
+                start = time.perf_counter()
+                reference = ort.InferenceSession(str(path), sess_options=ref_options, providers=[CPU])
+                reference.disable_fallback()
+                cpu_result = reference.run(None, {meta.name: data})
+                if len(cpu_result) != len(result):
+                    raise RuntimeError("Reference output count differs")
+                metrics = []
+                for gpu, cpu in zip(result, cpu_result):
+                    if gpu.shape != cpu.shape or not np.isfinite(cpu).all():
+                        raise RuntimeError("Reference shape mismatch or nonfinite output")
+                    diff = gpu.astype(np.float64) - cpu.astype(np.float64)
+                    mse = float(np.mean(diff * diff))
+                    metrics.append({"shape": list(gpu.shape),
+                                    "mae": float(np.mean(np.abs(diff))),
+                                    "max_abs": float(np.max(np.abs(diff))),
+                                    "rmse": mse ** 0.5,
+                                    "psnr_peak_1_db": -10 * float(np.log10(mse)) if mse > 0 else None,
+                                    "exact_match": mse == 0})
+                print(f"reference_cpu_seconds={time.perf_counter()-start:.3f}", flush=True)
+                print("reference_metrics=" + json.dumps(metrics), flush=True)
+                print("reference_status=compared", flush=True)
+            except Exception as exc:
+                cpu_result = None
+                print(f"reference_status=failed type={type(exc).__name__} error={exc}", flush=True)
+        if args.save_output:
+            output_path = args.save_output.resolve()
+            arrays = {"input": data, **{f"gpu_{i}": x for i,x in enumerate(result)}}
+            if cpu_result is not None:
+                arrays.update({f"cpu_{i}": x for i,x in enumerate(cpu_result)})
+            with output_path.open("xb") as file:
+                np.savez_compressed(file, **arrays)
+            print(f"saved_output={output_path}", flush=True)
     return 0
 
 
