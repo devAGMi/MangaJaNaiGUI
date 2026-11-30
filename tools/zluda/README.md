@@ -543,3 +543,23 @@ on tiles64/128/256 against NumPy reference (CUDA EP enabled, CPU fallback
 for unsupported ops possible). Not run here. Test original FDAT M/XL
 with pool-only diagnostic exports; native code unchanged, no rebuild.
 If successful validate profile and real images before native integration.
+
+## FP32 spatial pooling diagnostic validated; native integration
+
+Isolated 120-channel ReduceMean test on ZLUDA: FP16 tile64 finite with max
+absolute error 5.96e-8, tile128 finite and exact to FP16 reference, tile256
+4/120 nonfinite and finite values also incorrect (max absolute error 0.5).
+Promoted FP32 pooling followed by cast back is exact to the NumPy FP16
+reference and finite at all three tested sizes. Actual FDAT M with only
+12 pools promoted, tile256: 1966 ms first, 496.1 ms mean of 3 runs.
+FDAT XL with only 36 pools promoted, tile128: 3500 ms first, 533.5 ms mean.
+Both previously failed at zero-input warmup; L2 promotion not required for
+these cases. Native integration promotes FP16 GlobalAveragePool before
+ReduceMean and casts the result back, for both known and dynamic rank.
+Dtype resolved from metadata, type-preserving producer chain, or adjacent
+Conv constant weight type; unknown dtype in mixed graphs rejected rather
+than guessed. FP32 graphs retain old path. Counter fp16_pool_promoted.
+Native implementation source-reviewed but not compiled or tested here.
+Test original FDAT M256 and XL128, then M512 and XL256 incrementally;
+profile and real-image parity still pending. Do not change tile defaults
+until larger-tile and image tests. Main untouched.

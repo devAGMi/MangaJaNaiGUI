@@ -19,12 +19,13 @@ void embedded(const onnx::TensorProto& t) {
             "external tensor data is not supported by the in-memory rewrite");
 }
 }
-std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,int& deconvs,int& matmul_norms) {
+std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,int& deconvs,int& matmul_norms,int& fp32_pools) {
     rewritten=0;
     pools=0;
     norms=0;
     deconvs=0;
     matmul_norms=0;
+    fp32_pools=0;
     std::ifstream file(path,std::ios::binary);
     require(bool(file),"cannot open ONNX model");
     onnx::ModelProto model;
@@ -462,6 +463,74 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,i
         if(n.op_type()=="GlobalAveragePool" && (n.domain().empty() || n.domain()=="ai.onnx")) {
             require(n.input_size()==1 && n.output_size()==1 && n.attribute_size()==0,
                     "unsupported GlobalAveragePool schema");
+            // Pooling preserves the element type. Use explicit metadata or
+            // a same-type adjacent Conv (whose weight dtype is known), not
+            // a guess based on the model filename or the graph input type.
+            int dtype=0;
+            auto merge_dtype=[&](int t) {
+                if(!t) return;
+                require(!dtype || dtype==t,"conflicting GlobalAveragePool element types");
+                dtype=t;
+            };
+            auto known_type=[&](const std::string& name) {
+                auto t=types.find(name);
+                return t==types.end()?0:t->second;
+            };
+            merge_dtype(known_type(n.input(0)));
+            merge_dtype(known_type(n.output(0)));
+            // Follow only operations which preserve their data input dtype.
+            std::string src=n.input(0);
+            for(int depth=0; !dtype && depth<64; ++depth) {
+                merge_dtype(known_type(src));
+                if(dtype) break;
+                auto pr=producers.find(src);
+                if(pr==producers.end()) break;
+                const auto& prev=old.Get(pr->second);
+                if(!prev.domain().empty() && prev.domain()!="ai.onnx") break;
+                const auto& op=prev.op_type();
+                if(op=="Conv" && prev.input_size()>=2) {
+                    merge_dtype(known_type(prev.input(1)));
+                    break;
+                }
+                if(op=="Cast") {
+                    for(const auto& at:prev.attribute())
+                        if(at.name()=="to" && at.type()==onnx::AttributeProto::INT)
+                            merge_dtype(static_cast<int>(at.i()));
+                    break;
+                }
+                if((op=="Reshape" || op=="Flatten" || op=="Transpose" ||
+                    op=="Identity" || op=="Squeeze" || op=="Unsqueeze" ||
+                    op=="Slice" || op=="Relu" || op=="Sigmoid") && prev.input_size()>=1)
+                    src=prev.input(0);
+                else break;
+            }
+            for(const auto& next:old) {
+                if(next.input_size()>=2 && next.input(0)==n.output(0) &&
+                   next.op_type()=="Conv" && (next.domain().empty() || next.domain()=="ai.onnx"))
+                    merge_dtype(known_type(next.input(1)));
+            }
+            if(!dtype && !fp32_only)
+                throw std::runtime_error("cannot establish GlobalAveragePool dtype: "+n.name());
+            const bool promote=dtype==onnx::TensorProto::FLOAT16;
+            auto pool_input=n.input(0),pool_output=n.output(0);
+            auto cast=[&](const std::string& in,const std::string& out,int to) {
+                auto* x=g->add_node(); x->set_op_type("Cast"); x->set_name(fresh(out+"_pool_cast"));
+                x->add_input(in); x->add_output(out);
+                auto* at=x->add_attribute(); at->set_name("to");
+                at->set_type(onnx::AttributeProto::INT); at->set_i(to);
+            };
+            if(promote) {
+                pool_input=fresh(n.output(0)+"_pool_fp32_in");
+                pool_output=fresh(n.output(0)+"_pool_fp32_out");
+                cast(n.input(0),pool_input,onnx::TensorProto::FLOAT);
+            }
+            auto finish_pool=[&]() {
+                if(promote) {
+                    cast(pool_output,n.output(0),onnx::TensorProto::FLOAT16);
+                    ++fp32_pools;
+                }
+                ++pools;
+            };
             int rank=rank_of(n.input(0),0);
             auto out_rank=ranks.find(n.output(0));
             if(out_rank!=ranks.end()) {
@@ -511,7 +580,7 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,i
                 node("Sub",{spatial,spatial},zero);
                 node("Add",{zero,one},ones);
                 attr_int(node("Concat",{nc,ones},target),"axis",0);
-                attr_int(node("Flatten",{n.input(0)},flat),"axis",2);
+                attr_int(node("Flatten",{pool_input},flat),"axis",2);
                 if(opset_version>=18) {
                     const auto axis1=constant("_axis1",{1});
                     attr_int(node("ReduceMean",{flat,axis1},reduced),"keepdims",1);
@@ -522,8 +591,8 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,i
                     axes->set_name("axes"); axes->set_type(onnx::AttributeProto::INTS);
                     axes->add_ints(1);
                 }
-                node("Reshape",{reduced,target},n.output(0));
-                ++pools;
+                node("Reshape",{reduced,target},pool_output);
+                finish_pool();
                 continue;
             }
             if(rank<3 || rank>32)
@@ -531,6 +600,8 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,i
             auto* mean=g->add_node();
             mean->CopyFrom(n);
             mean->set_op_type("ReduceMean");
+            mean->set_input(0,pool_input);
+            mean->set_output(0,pool_output);
             auto* keep=mean->add_attribute();
             keep->set_name("keepdims"); keep->set_type(onnx::AttributeProto::INT); keep->set_i(1);
             if(opset_version>=18) {
@@ -546,7 +617,7 @@ std::string rewrite_onnx(const char* path,int& rewritten,int& pools,int& norms,i
                 for(int i=2;i<rank;++i) axes->add_ints(i);
             }
             ranks[n.output(0)]=rank;
-            ++pools;
+            finish_pool();
             continue;
         }
         if(n.op_type()!="Conv" || (!n.domain().empty() && n.domain()!="ai.onnx") ||
