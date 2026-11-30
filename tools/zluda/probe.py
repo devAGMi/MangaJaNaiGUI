@@ -30,6 +30,8 @@ def arguments():
                    help="Synthetic Conv bias mode, or isolated broadcast Add")
     p.add_argument("--split-conv-bias", action="store_true",
                    help="For a real model, split top-level 2D Conv constant bias into Add in memory")
+    p.add_argument("--verbose-placement", action="store_true",
+                   help="Show ONNX Runtime node assignment diagnostics")
     p.add_argument("--allow-cpu-nodes", action="store_true",
                    help="Explicit diagnostic mode: report mixed GPU/CPU execution")
     p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
@@ -214,6 +216,11 @@ def worker(args):
         if args.split_conv_bias or (not args.model and args.bias_mode in ("split", "add-only")):
             # ORT graph fusions may otherwise merge Add back into Conv.
             options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+        if args.verbose_placement:
+            options.log_severity_level = 0
+            options.log_verbosity_level = 1
+        else:
+            options.log_severity_level = 3
         options.enable_profiling = True
         options.profile_file_prefix = str(Path(tmp) / "profile")
         if not args.allow_cpu_nodes:
@@ -250,7 +257,25 @@ def worker(args):
             print(f"run={run+1} seconds={time.perf_counter()-start:.3f} "
                   f"output={[x.shape for x in result]}", flush=True)
         profile = session.end_profiling()
-        counts = provider_counts(json.loads(Path(profile).read_text()))
+        events = json.loads(Path(profile).read_text())
+        counts = provider_counts(events)
+        ops = {}
+        cpu_nodes = {}
+        for event in events:
+            if event.get("cat") != "Node":
+                continue
+            info = event.get("args", {})
+            provider = info.get("provider")
+            if not provider:
+                continue
+            op = info.get("op_name", "unknown")
+            group = ops.setdefault(provider, {})
+            group[op] = group.get(op, 0) + 1
+            if provider == CPU:
+                name = event.get("name", "unknown")
+                cpu_nodes[name] = op
+        print("profile_operators=" + json.dumps(ops, sort_keys=True), flush=True)
+        print("profile_cpu_nodes=" + json.dumps(cpu_nodes, sort_keys=True), flush=True)
         print("profile_providers=" + json.dumps(counts, sort_keys=True), flush=True)
         require_zluda(driver, bool(args.trace_dir))
         if not counts.get(CUDA):

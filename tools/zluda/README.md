@@ -105,3 +105,22 @@ as proof of inference.
 
 A native ROCm backend may be considered separately if CUDA translation cannot
 execute the necessary operators, but that is not ZLUDA compatibility.
+
+## RX 5700 XT validation (2026-11-29)
+
+ROCm 7.13.0 reports `gfx1010:xnack-` through HIP. ZLUDA v6 and
+v7-preview.21 parse the architecture numerically without separating the
+suffix, so PTX module loading returned CUDA status 999. A local experimental
+LD_PRELOAD shim intercepting hipGetDevicePropertiesR0600 for ZLUDA callers
+(libcuda.so / libnvcuda.so) normalized this exact string to gfx1010, leaving
+MIOpen and rocBLAS unchanged. With v7-preview.21 the standalone PTX test
+returned 42, and the FP32 split Conv + Add ONNX probe passed both runs with
+four CUDA node executions (51.605 s first run; second rounded to 0.000 s).
+The local shim is not yet a packaged backend or a general architecture fix.
+
+The real model rewrite split 351 Conv biases. Strict GPU-only session
+initialization rejected CPU-assigned nodes before inference. Test with
+`--allow-cpu-nodes` and inspect `profile_operators` and `profile_cpu_nodes`;
+`mixed_execution` is diagnostic only and does not establish GPU-only support.
+Use `--verbose-placement` to inspect provider assignments. Real model numerical
+accuracy and FP16 execution remain unverified.
