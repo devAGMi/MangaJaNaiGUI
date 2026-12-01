@@ -66,7 +66,9 @@ namespace MangaJaNaiConverterGui.Services
 
         public string BackendExePath => Path.Combine(InferenceDirectory, Exe("mangajanai_upscale"));
 
-        public bool IsBackendInstalled => File.Exists(BackendExePath) && File.Exists(Path.Combine(InferenceDirectory, AjiLibrary));
+        public bool IsBackendInstalled => File.Exists(BackendExePath) &&
+            (File.Exists(Path.Combine(InferenceDirectory, AjiLibrary)) ||
+             (UpscaleBackends.ZludaAvailable && File.Exists(Path.Combine(InferenceDirectory, "libaji_zluda.so"))));
 
         // libaji builds TensorRT-RTX for Windows only. aji_trtrtx.dll ships with libaji; its runtime is
         // the trt-rtx component: in the shared pack store (inference/aji-runtime.json "trtrtx"), or in

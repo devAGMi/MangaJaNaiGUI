@@ -25,12 +25,15 @@ namespace MangaJaNaiConverterGui.Services
         // choice wherever it's installed, and an explicit choice on any NVIDIA GPU.
         public const string TensorRtRtx = "TensorRT-RTX";
         public const string DirectMl = "DirectML";
+        public const string Zluda = "ZLUDA";
 
         // mangajanai_upscale's --backend names.
         public const string CliAuto = "auto";
         public const string CliTensorRt = "tensorrt";
         public const string CliTensorRtRtx = "tensorrt-rtx";
         public const string CliDirectMl = "directml";
+        public const string CliZluda = "zluda";
+        public static bool ZludaAvailable => OperatingSystem.IsLinux();
 
         // DirectML and TensorRT-RTX run on Windows only (libaji builds neither for Linux), so on Linux
         // TensorRT is the one backend and Auto means TensorRT. The App Settings choices follow these.
@@ -42,7 +45,7 @@ namespace MangaJaNaiConverterGui.Services
 
         // windows: whether DirectML and TensorRT-RTX exist here; a choice that doesn't counts as Auto.
         public static string Normalize(string? choice, bool windows) =>
-            choice is TensorRt || (windows && choice is TensorRtRtx or DirectMl) ? choice! : Auto;
+            choice is TensorRt || (windows && choice is TensorRtRtx or DirectMl) || (!windows && choice == Zluda) ? choice! : Auto;
 
         // The backends asked for --list-devices, in order, until one lists a device. Auto: TensorRT-RTX
         // when its component is installed, then TensorRT where it can run, else DirectML (Windows).
@@ -55,6 +58,7 @@ namespace MangaJaNaiConverterGui.Services
             TensorRt => [CliTensorRt],
             TensorRtRtx => [CliTensorRtRtx, CliTensorRt],
             DirectMl => [CliDirectMl],
+            Zluda => [CliZluda],
             _ when !windows => [CliTensorRt],
             _ => trtRtxInstalled ? [CliTensorRtRtx, CliTensorRt, CliDirectMl] : [CliTensorRt, CliDirectMl],
         };
@@ -83,7 +87,7 @@ namespace MangaJaNaiConverterGui.Services
         public static string? TooOldGpuMessage(string? choice, IReadOnlyList<BackendDevice> tooOld, bool windows)
         {
             var normalized = Normalize(choice, windows);
-            if (tooOld.Count == 0 || normalized == DirectMl || (normalized == Auto && windows))
+            if (tooOld.Count == 0 || (normalized is DirectMl or Zluda) || (normalized == Auto && windows))
             {
                 return null;
             }
@@ -96,7 +100,8 @@ namespace MangaJaNaiConverterGui.Services
         // TensorRT's device list: the CLI falls back to TensorRT on its own when TensorRT-RTX can't
         // start, and per model when one can't build.
         public static string UpscaleBackend(string? choice, string? listedBy) =>
-            listedBy is null ? CliAuto
+            Normalize(choice) == Zluda ? CliZluda
+            : listedBy is null ? CliAuto
             : Normalize(choice) == TensorRtRtx ? CliTensorRtRtx
             : listedBy;
 
@@ -105,6 +110,7 @@ namespace MangaJaNaiConverterGui.Services
             CliTensorRt => TensorRt,
             CliTensorRtRtx => TensorRtRtx,
             CliDirectMl => DirectMl,
+            CliZluda => Zluda,
             _ => Auto,
         };
 

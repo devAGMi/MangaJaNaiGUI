@@ -530,6 +530,7 @@ namespace MangaJaNaiConverterGui.ViewModels
                 this.RaisePropertyChanged(nameof(TensorRtBackendSelected));
                 this.RaisePropertyChanged(nameof(TensorRtRtxBackendSelected));
                 this.RaisePropertyChanged(nameof(DirectMlBackendSelected));
+                this.RaisePropertyChanged(nameof(ZludaBackendSelected));
             }
         }
 
@@ -537,11 +538,13 @@ namespace MangaJaNaiConverterGui.ViewModels
         public bool TensorRtBackendSelected => UpscaleBackend == UpscaleBackends.TensorRt;
         public bool TensorRtRtxBackendSelected => UpscaleBackend == UpscaleBackends.TensorRtRtx;
         public bool DirectMlBackendSelected => UpscaleBackend == UpscaleBackends.DirectMl;
+        public bool ZludaBackendSelected => UpscaleBackends.ZludaAvailable && UpscaleBackend == UpscaleBackends.Zluda;
 
         public async Task SetBackendAuto() => await SetBackend(UpscaleBackends.Auto);
         public async Task SetBackendTensorRt() => await SetBackend(UpscaleBackends.TensorRt);
         public async Task SetBackendTensorRtRtx() => await SetBackend(UpscaleBackends.TensorRtRtx);
         public async Task SetBackendDirectMl() => await SetBackend(UpscaleBackends.DirectMl);
+        public async Task SetBackendZluda() => await SetBackend(UpscaleBackends.Zluda);
 
         private async Task SetBackend(string backend)
         {
@@ -608,7 +611,7 @@ namespace MangaJaNaiConverterGui.ViewModels
             }
             var installed = _backendService.AllModels.ToList();
             var bf16 = Bf16Runnable;
-            var directMl = BackendIsDirectMl;
+            var directMl = BackendIsDirectMl || ZludaBackendSelected;
 
             _applyingModelVariants = true;
             try
@@ -662,7 +665,7 @@ namespace MangaJaNaiConverterGui.ViewModels
             if (_backendService != null && _devicesListed)
             {
                 var picked = chain.ModelFilePath;
-                var choice = ModelVariants.Resolve(picked, _backendService.AllModels, Bf16Runnable, BackendIsDirectMl);
+                var choice = ModelVariants.Resolve(picked, _backendService.AllModels, Bf16Runnable, BackendIsDirectMl || ZludaBackendSelected);
                 if (choice.Model != picked)
                 {
                     Dispatcher.UIThread.Post(() =>
@@ -681,13 +684,13 @@ namespace MangaJaNaiConverterGui.ViewModels
         // installed fp16 or fp32 variant: this is the case where none is installed.
         public string? ModelVariantProblem(UpscaleChain chain)
         {
-            if (_backendService is null || !BackendIsDirectMl)
+            if (_backendService is null || (!BackendIsDirectMl && !ZludaBackendSelected))
             {
                 return null;
             }
             var choice = ModelVariants.Resolve(chain.ModelFilePath, _backendService.AllModels, false, true);
             return choice.MissingPack is string pack
-                ? $"Chain {chain.ChainNumber}'s model {chain.ModelFilePath} is bf16, which DirectML can't run. Install the \"{ComponentItem.TitleOf(pack)}\" component in App Settings > Components, or choose another backend."
+                ? $"Chain {chain.ChainNumber}'s model {chain.ModelFilePath} is bf16, which {(ZludaBackendSelected ? "ZLUDA" : "DirectML")} can't run. Install the \"{ComponentItem.TitleOf(pack)}\" component in App Settings > Components, or choose another backend."
                 : null;
         }
 
@@ -1469,6 +1472,11 @@ namespace MangaJaNaiConverterGui.ViewModels
                     ConsoleQueueEnqueue(missing);
                     return;
                 }
+                if (ZludaBackendSelected && _deviceIds.Length == 0)
+                {
+                    ConsoleQueueEnqueue("No ZLUDA device detected. Check App Settings > Device and the runtime paths.");
+                    return;
+                }
                 Directory.CreateDirectory(_backendService.EngineCacheDirectory);
                 var args = new List<string>
                 {
@@ -1947,6 +1955,22 @@ namespace MangaJaNaiConverterGui.ViewModels
                 return;
             }
             var dir = _backendService.InferenceDirectory;
+            // Apply local ZLUDA runtime only to the explicitly selected child.
+            var arguments = startInfo.ArgumentList;
+            for (int i = 0; i + 1 < arguments.Count; i++)
+            {
+                if (arguments[i] != "--backend" || arguments[i + 1] != UpscaleBackends.CliZluda)
+                    continue;
+                var libs = Environment.GetEnvironmentVariable("ZLUDA_PATCHED_LIBS");
+                startInfo.Environment["LD_LIBRARY_PATH"] = string.IsNullOrWhiteSpace(libs) ? dir : libs + ":" + dir;
+                var preloads = new[] { Environment.GetEnvironmentVariable("ZLUDA_ARCH_FIX"),
+                    Environment.GetEnvironmentVariable("ZLUDA_HOST_FIX") }
+                    .Where(p => !string.IsNullOrWhiteSpace(p));
+                var preload = string.Join(":", preloads);
+                if (preload.Length > 0)
+                    startInfo.Environment["LD_PRELOAD"] = preload;
+                return;
+            }
             var ldPath = Environment.GetEnvironmentVariable("LD_LIBRARY_PATH");
             startInfo.Environment["LD_LIBRARY_PATH"] = string.IsNullOrEmpty(ldPath) ? dir : $"{dir}:{ldPath}";
         }
@@ -2077,7 +2101,9 @@ namespace MangaJaNaiConverterGui.ViewModels
             }
             var upscaleBackend = UpscaleBackends.UpscaleBackend(UpscaleBackend, devices.Count > 0 ? backend : null);
             DeviceStatusText = _tooOldGpuMessage ?? MissingBackendComponents() ?? (devices.Count == 0
-                ? UpscaleBackends.DirectMlAvailable
+                ? ZludaBackendSelected
+                    ? "No ZLUDA GPU found. Check the local ZLUDA runtime, ROCm and library paths."
+                    : UpscaleBackends.DirectMlAvailable
                     ? "No compatible GPU found. MangaJaNai GUI needs an NVIDIA GPU (TensorRT) or a DirectX 12 GPU (DirectML)."
                     : "No compatible GPU found. On Linux, MangaJaNai GUI needs an NVIDIA GPU (TensorRT) and its driver."
                 : upscaleBackend == UpscaleBackends.CliTensorRtRtx

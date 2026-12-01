@@ -693,3 +693,27 @@ Validate native original M and XL tile256, expecting 24/72 L2 promotions,
 12/36 pool promotions. Compare exact raw outputs across 5 runs and native
 multi-tile smoke; then regress DAT2/HAT and test real images. Larger tiles
 must be revalidated due to additional FP32 intermediates. Main untouched.
+
+## Native FDAT repeat validation and first GUI development integration
+
+Original detail FDAT M/XL tile256 multi smoke, input289x273 output1156x1092:
+exit0, three identical RGB outputs (3787056 components), cancellation OK.
+Counters M/XL 12/36 pool promotions, 24/72 L2 promotions, 2 deconvs each.
+Memory additional from before load: M1834 MiB loaded and after upscale,
+36 MiB residual; XL1848 MiB loaded, 2856 MiB after upscale, 34 MiB residual
+(rounded snapshots, not peaks). Both native precision fixes validated on
+this synthetic test. Real-image reference parity and final regression pending.
+
+First experimental GUI wiring: explicit Linux ZLUDA selection, CLI name
+zluda, device query only ZLUDA (no Auto fallback), no NVIDIA compute filter,
+allow dev inference directory with libaji_zluda.so and patched CLI. Child
+process only receives ZLUDA_PATCHED_LIBS as loader path plus inference dir,
+and ZLUDA_ARCH_FIX/ZLUDA_HOST_FIX as preloads. Do not export LD_PRELOAD to
+GUI itself. Existing Auto/TensorRT selection remains unchanged. Shipped
+BF16 variant selection uses FP16/FP32 preference; custom BF16 unsupported
+by native backend. This is manual dev integration, not updater/installer.
+Use MANGAJANAI_BACKEND_DIR and MANGAJANAI_STATE_DIR with isolated local
+state, patched CLI copied/symlinked to inference directory, original
+models symlinked into state/models. Build dotnet SDK10.0. Explicit fixed
+tile256 FDAT/DAT2,128 HAT for initial GUI test; no automatic VRAM estimation.
+C#/XAML changes source-reviewed, not compiled here. Main untouched.
