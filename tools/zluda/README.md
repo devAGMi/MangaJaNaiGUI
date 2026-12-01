@@ -1,6 +1,8 @@
 # Experimental Linux ZLUDA compatibility
 
-This branch is a compatibility investigation, not a supported GUI backend yet.
+For installation instructions see [English README](../../README.md) or [README en español](../../README.es.md). This is the historical engineering log; earlier sections describe the state at the time of each experiment.
+
+This branch started as a compatibility investigation. The current experimental GUI backend is working on the tested RX 5700 XT; see the latest entries for remaining limitations.
 The current GUI is Avalonia/.NET and its native CLI uses libaji/TensorRT 11
 (CUDA 13), rather than the Python/PyTorch backend in GUI 1.x. ZLUDA implements
 CUDA APIs, not a general replacement for TensorRT. No existing inference
@@ -844,3 +846,16 @@ paths, so never publish these test bundles. LD_LIBRARY_PATH set by launcher
 still takes precedence. CI baseline, pinned wheel hashes, licensing/source
 redistribution and clean public build artifacts pending. No release uploaded.
 Source-reviewed only; new modes require validation. Main untouched.
+
+## Public-facing source documentation
+
+Tester confirms the isolated full installation launches and works after a
+Linux reboot, without the previous shell environment. Source installation
+is the documented experimental path, not a public binary release.
+Root README now explains AMD Linux first, includes a source build guide,
+prerequisites, runtime/model reuse, launch, fixed tiles, logs, removal,
+compatibility and known limitations; README.es.md mirrors that guide in
+Spanish. Original upstream instructions retained separately. New build-only
+and binary bundle modes remain pending validation. Next milestone is local
+bundle pack/install plus hardware tests, then clean CI and license review.
+No personal paths added. No release, main branch or history changes.
