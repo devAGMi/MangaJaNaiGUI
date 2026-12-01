@@ -10,8 +10,10 @@ usage() {
     echo "Requires Linux x86_64, .NET SDK 10, Rust, C++ and Python for source builds."
     echo "  --build-only: compile without GPU checks or models; intended for a CI builder."
     echo "  --bundle FILE --bundle-sha256 HASH: install prebuilt project binaries; no compiler or .NET SDK."
-    echo "  Prebuilt mode requires --ort-sdk DIR or --ort-sha256 HASH for the official ORT package."
+    echo "  The official ORT 1.19.2 GPU package is SHA-256 pinned; --ort-sdk can reuse an existing SDK."
 }
+# Digest of the official package downloaded and signature-verified in the hardware test.
+readonly ort_pin="005c253fbf49950fd5d72786b574bb9be9e91e96922942dcd27366bbef059418"
 readonly rocm_pin="0cb099ec837e1206d710467674a254b07119c72fec765a5316d3703161c7bfe1"
 rocm="" prefix="" models="" ort="" rocm_sha="" rocm_archive="" desktop=0
 build_only=0 bundle="" bundle_sha="" ort_sha=""
@@ -61,7 +63,6 @@ if [[ -n "$bundle" ]]; then
     [[ -f "$bundle" ]] || die "bundle must be a regular file"
     bundle_sha="${bundle_sha,,}"
     printf '%s  %s\n' "$bundle_sha" "$bundle" | sha256sum -c --status || die "bundle checksum mismatch"
-    [[ -n "$ort" || -n "$ort_sha" ]] || die "prebuilt mode requires --ort-sdk or --ort-sha256"
 else
     [[ -z "$bundle_sha" ]] || die "--bundle-sha256 requires --bundle"
     for tool in git cargo rustc cc g++ protoc pkg-config dotnet; do
@@ -71,9 +72,9 @@ else
     pkg-config --exists protobuf || die "protobuf development package required"
 fi
 if [[ -n "$ort_sha" ]]; then
-    [[ -z "$ort" && "$ort_sha" =~ ^[0-9a-fA-F]{64}$ ]] || die "--ort-sha256 requires a 64-digit digest and no --ort-sdk"
-    ort_sha="${ort_sha,,}"
+    [[ -z "$ort" && "${ort_sha,,}" == "$ort_pin" ]] || die "ORT digest differs from the fixed package pin or --ort-sdk was supplied"
 fi
+ort_sha="$ort_pin"
 for tool in curl sha256sum tar unzip python3 realpath; do
     command -v "$tool" >/dev/null || die "missing tool: $tool"
 done

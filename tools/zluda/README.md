@@ -859,3 +859,22 @@ Spanish. Original upstream instructions retained separately. New build-only
 and binary bundle modes remain pending validation. Next milestone is local
 bundle pack/install plus hardware tests, then clean CI and license review.
 No personal paths added. No release, main branch or history changes.
+
+## First local binary bundle and ORT package pin
+
+Tester packed the validated full source installation successfully; local
+bundle 54 MiB (du -sh), SHA-256 456a5ab02beb256145b649f3981850e4511d5c5e6e65f70f532d9e9d68e3bbbc.
+This is a local test artifact, not a public release. Do not publish it.
+Official ORT GPU Linux 1.19.2 nupkg downloaded and signature-verified by
+the earlier source bootstrap has tester-reported SHA-256 005c253fbf49950fd5d72786b574bb9be9e91e96922942dcd27366bbef059418.
+Pin this digest in both source and binary install modes. Source mode
+continues NuGet signature verification; prebuilt mode verifies the pinned
+SHA-256 without the SDK. --ort-sha256 is optional and, if given, must match
+this pin. --ort-sdk remains an explicitly supplied existing SDK override.
+No developer-specific bundle hash is hard-coded into the installer.
+Next test: local bundle in a fresh prefix, reuse verified ROCm archive or
+existing integrated SDK and original models; do not overwrite the working
+installation. Older packed native binary may have an absolute RUNPATH to
+the earlier build, so verify loader mappings before claiming relocation.
+Package generation confirmed; prebuilt inference and clean CI pending.
+No personal filesystem paths added. Main untouched.
