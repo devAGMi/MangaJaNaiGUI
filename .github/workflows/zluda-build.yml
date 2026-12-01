@@ -24,9 +24,6 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      CI_PREFIX: ${{ runner.temp }}/mangajanai-zluda-build
-      CI_REPORT: ${{ runner.temp }}/zluda-report
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -36,7 +33,9 @@ jobs:
       - name: Prepare hosted runner space
         run: |
           set -euo pipefail
-          mkdir -p "$CI_REPORT"
+          echo "CI_PREFIX=$RUNNER_TEMP/mangajanai-zluda-build" >> "$GITHUB_ENV"
+          echo "CI_REPORT=$RUNNER_TEMP/zluda-report" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/zluda-report"
           df -h "$RUNNER_TEMP"
           # Only disposable GitHub-hosted runners; never run on a user PC.
           sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/swift
