@@ -747,3 +747,32 @@ other backends. GUI-only change; no native rebuild required. Recompiled
 shims still recommended to avoid generating the unused messages at source.
 C#/XAML source reviewed, build/runtime validation pending on user's host.
 Main untouched.
+
+## Pre-publication audit and source bootstrap (experimental)
+
+Audit of 43 branch-local commits through 7fdc681 (111 returned file patches):
+no matches for common credential/token/private-key formats or personal
+absolute home paths in those patches or commit messages. Not a complete
+secret scan: inherited history, unreachable objects, untracked files,
+metadata and GitHub-side artifacts need separate review. Commit author
+emails do not use the standard GitHub noreply suffix; verify locally.
+Do not rewrite published history automatically. Run locally with a full
+clone: gitleaks git --redact=100 --log-opts="--all --full-history" .
+Do not publish secret-scan reports. appstate2.json is unchanged from main
+and contains no absolute path values in this check.
+
+New bootstrap_dev.sh builds a NEW isolated prefix from a previously
+installed ROCm 7.13.0 gfx101X SDK, without root or global loader changes.
+Pinned Git revisions, verified ZLUDA release digest and upstream model
+pack hashes; official NuGet 1.19.2 package signature verification on fresh
+download; optional existing SDK copied, not reverified. CUDA runtime
+wheels pinned by version from PyPI (hash lock still needed); CLI Cargo.lock
+changes due to local yosh patch. .NET SDK10 and build tools are prerequisites.
+Existing models may be linked with --models-dir or original packs downloaded.
+No BF16 pack. Includes updated tracked arch shim (quiet by default), HIP
+multi-device diagnostic, optional AJI_BUILD_DIR, native smoke at tile64
+and launcher. Existing installs not overwritten; incomplete prefix retained
+for troubleshooting, verified archives cached. No automatic system ROCm
+installation, desktop registration, CI release or updater integration yet.
+No redistributable bundle is produced; third-party license review pending.
+Source only, build/hardware validation pending. Main untouched.

@@ -398,3 +398,23 @@ FodyWeavers.xsd
 *.sln.iml
 
 MangaJaNaiConverterGui/chaiNNer/python/
+
+
+# Local ZLUDA experiment/build output (never commit runtimes, models or logs)
+/.venv-zluda/
+/.venv-export/
+/libaji_zluda.so
+/libzluda_arch_fix.so
+/libzluda_host_fix.so
+/aji_zluda_smoke
+/mangajanai_upscale
+/hip_arch
+/tools/zluda/hip_arch
+*.onnx
+*.npz
+*.ppm
+*.log
+*.nupkg
+.env
+.env.*
+!.env.example

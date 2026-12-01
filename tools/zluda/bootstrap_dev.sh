@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+# Experimental source bootstrap for the validated RX 5700 XT stack.
+# Does not install drivers, change system configuration or publish a release.
+set -euo pipefail
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+usage() {
+    echo "Usage: bash tools/zluda/bootstrap_dev.sh --rocm DIR --prefix NEW_DIR [--models-dir DIR] [--ort-sdk DIR]"
+    echo "Without --models-dir, download the original FP16/FP32 model packs."
+    echo "Requires Linux x86_64, existing ROCm 7.13.0 gfx101X, .NET SDK 10, Rust, C++ and Python."
+}
+rocm="" prefix="" models="" ort=""
+while (($#)); do
+    case "$1" in
+        --help|-h) usage; exit 0 ;;
+        --rocm|--prefix|--models-dir|--ort-sdk)
+            (($# >= 2)) || die "missing value for $1"
+            case "$1" in
+                --rocm) rocm="$2";;
+                --prefix) prefix="$2";;
+                --models-dir) models="$2";;
+                --ort-sdk) ort="$2";;
+            esac
+            shift 2;;
+        *) die "unknown option: $1";;
+    esac
+done
+[[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || die "Linux x86_64 required"
+[[ -n "$rocm" && -n "$prefix" ]] || { usage; exit 2; }
+for tool in git curl sha256sum tar unzip python3 cargo rustc cc g++ protoc pkg-config dotnet realpath; do
+    command -v "$tool" >/dev/null || die "missing build tool: $tool"
+done
+dotnet --list-sdks | grep -q '^10\.' || die ".NET SDK 10 required"
+pkg-config --exists protobuf || die "protobuf development package required"
+rocm="$(realpath -e "$rocm")"
+[[ -x "$rocm/bin/hipcc" && -d "$rocm/lib" ]] || die "invalid ROCm SDK directory"
+[[ -r /dev/kfd && -w /dev/kfd ]] || die "no read/write access to /dev/kfd"
+[[ ! -e "$prefix" && ! -L "$prefix" ]] || die "prefix must not exist (existing install is never overwritten)"
+prefix="$(realpath -m "$prefix")"
+[[ "$prefix" != *:* && "$rocm" != *:* ]] || die "colon in loader paths is unsupported"
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+if [[ -n "$models" ]]; then models="$(realpath -e "$models")"; [[ -d "$models" ]] || die "models directory required"; fi
+if [[ -n "$ort" ]]; then ort="$(realpath -e "$ort")"; fi
+if [[ -z "$models" ]]; then
+    if command -v 7zz >/dev/null; then seven=7zz
+    elif command -v 7z >/dev/null; then seven=7z
+    else die "7zz or 7z required for model downloads"; fi
+fi
+umask 077
+mkdir -p "$(dirname "$prefix")"
+mkdir "$prefix"
+mkdir -p "$prefix"/{src,runtime,inference,state/models,app,logs}
+trap 'echo "Bootstrap failed; incomplete directory retained: $prefix" >&2' ERR
+export ROCM_PATH="$rocm" HIP_PATH="$rocm"
+export PATH="$rocm/bin:$PATH"
+# Do not inherit experimental loader injections into compilers or GUI.
+unset LD_PRELOAD LD_LIBRARY_PATH
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/mangajanai-zluda/downloads"
+mkdir -p "$cache"
+download() {
+    local url="$1" target="$2" sha="${3:-}" tmp
+    if [[ -n "$sha" && -f "$target" ]] && printf '%s  %s\n' "$sha" "$target" | sha256sum -c --status; then return; fi
+    tmp="$(mktemp "$cache/download.XXXXXXXX")"
+    curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 -o "$tmp" "$url" || { rm -f "$tmp"; return 1; }
+    if [[ -n "$sha" ]]; then
+        printf '%s  %s\n' "$sha" "$tmp" | sha256sum -c --status || { rm -f "$tmp"; die "checksum mismatch: $url"; }
+    fi
+    mv -f "$tmp" "$target"
+}
+checkout() {
+    local url="$1" dest="$2" revision="$3" expected="$4"
+    git init -q "$dest"
+    git -C "$dest" remote add origin "$url"
+    git -C "$dest" fetch --depth 1 origin "$revision"
+    git -C "$dest" checkout --detach FETCH_HEAD
+    [[ "$(git -C "$dest" rev-parse HEAD)" == "$expected" ]] || die "unexpected revision: $url"
+    if [[ "$revision" == refs/tags/* ]]; then
+        git -C "$dest" tag "${revision#refs/tags/}" "$expected"
+    fi
+    git -C "$dest" submodule update --init --recursive
+}
+echo "[1/7] HIP device check"
+"$rocm/bin/hipcc" --offload-arch=gfx1010 "$repo/tools/zluda/hip_arch.cpp" -o "$prefix/inference/hip_arch"
+env LD_LIBRARY_PATH="$rocm/lib" "$prefix/inference/hip_arch" | tee "$prefix/logs/hip-devices.tsv"
+awk -F '\t' '$2=="gfx1010" || $2 ~ /^gfx1010:/ {found=1} END{exit !found}' "$prefix/logs/hip-devices.tsv" ||
+    die "this first bootstrap is validated only for gfx1010"
+echo "[2/7] Fetch pinned sources and ZLUDA binary"
+checkout https://github.com/vosen/ZLUDA.git "$prefix/src/zluda" refs/tags/v7-preview.21 eb89ae3b23b2abaf8480e496fdd5d51f0651d330
+checkout https://github.com/the-database/animejanai-inference.git "$prefix/src/aji" refs/tags/v0.33.0 5d2aa649052439d988306e0d94e768cfe5fbc116
+checkout https://github.com/the-database/MangaJaNaiCLI.git "$prefix/src/cli" refs/tags/v0.9.6 a41ee4fe0b9641e69faebc58940134a3fc624e68
+checkout https://github.com/the-database/yosh.git "$prefix/src/yosh" 1c4e80e5f15548c49da5426da0556a02fda10c03 1c4e80e5f15548c49da5426da0556a02fda10c03
+checkout https://github.com/onnx/onnx.git "$prefix/src/onnx" refs/tags/v1.16.2 3bf92c03a9f27eba3bda1e5b9e63ea20ec213557
+asset="$cache/zluda-linux-eb89ae3b.tar.gz"
+download https://github.com/vosen/ZLUDA/releases/download/v7-preview.21/zluda-linux-eb89ae3b.tar.gz "$asset" b02fb8fc0a97b8a0c77aa93cba89fe2ffefc32ba59021bcb07529128955a8a54
+mkdir "$prefix/runtime/zluda-extracted"
+tar -xzf "$asset" -C "$prefix/runtime/zluda-extracted"
+mapfile -d '' drivers < <(find "$prefix/runtime/zluda-extracted" -name libnvcuda.so -print0)
+[[ "${#drivers[@]}" == 1 ]] || die "unexpected ZLUDA archive layout"
+zluda="$(dirname "${drivers[0]}")"
+# Only local SONAME links in this private runtime.
+[[ -e "$zluda/libcuda.so.1" ]] || ln -s libnvcuda.so "$zluda/libcuda.so.1"
+echo "[3/7] Patch and compile ZLUDA BLAS and shims"
+python3 "$repo/tools/zluda/patch_zluda_sgeam.py" "$prefix/src/zluda"
+(cd "$prefix/src/zluda"; RUSTFLAGS="-L native=$rocm/lib" cargo build --release --locked -p zluda_blas)
+cp "$prefix/src/zluda/target/release/libcublas.so" "$zluda/libcublas.so.new"
+mv -Tf "$zluda/libcublas.so.new" "$zluda/libcublas.so"
+for major in 11 12 13; do ln -sfn libcublas.so "$zluda/libcublas.so.$major"; done
+"$rocm/bin/hipcc" --offload-arch=gfx1010 -shared -fPIC -O2 "$repo/tools/zluda/zluda_arch_fix.cpp" -o "$prefix/inference/libzluda_arch_fix.so" -ldl
+cc -shared -fPIC -O2 "$repo/tools/zluda/host_callback_fix.c" -o "$prefix/inference/libzluda_host_fix.so" -ldl
+echo "[4/7] ONNX Runtime and CUDA runtime dependencies"
+if [[ -z "$ort" ]]; then
+    nupkg="$cache/microsoft.ml.onnxruntime.gpu.linux.1.19.2.nupkg"
+    download https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.linux/1.19.2/microsoft.ml.onnxruntime.gpu.linux.1.19.2.nupkg "$nupkg"
+    dotnet nuget verify --all "$nupkg"
+    ort="$prefix/runtime/ort"
+    unzip -q "$nupkg" -d "$ort"
+else
+    # Copy only, never modify caller's known-good SDK.
+    cp -a "$ort" "$prefix/runtime/ort"
+    ort="$prefix/runtime/ort"
+fi
+export ORT_INCLUDE="$ort/buildTransitive/native/include" ORT_LIB="$ort/runtimes/linux-x64/native"
+[[ -f "$ORT_INCLUDE/onnxruntime_cxx_api.h" && -f "$ORT_LIB/libonnxruntime.so" && -f "$ORT_LIB/libonnxruntime_providers_cuda.so" ]] || die "ORT GPU SDK layout mismatch"
+chmod u+rx "$ORT_LIB"/lib*.so*
+[[ -e "$ORT_LIB/libonnxruntime.so.1" ]] || ln -s libonnxruntime.so "$ORT_LIB/libonnxruntime.so.1"
+python3 -m venv "$prefix/runtime/cuda-venv"
+py="$prefix/runtime/cuda-venv/bin/python"
+"$py" -m pip install --only-binary=:all: --no-deps --index-url https://pypi.org/simple \
+    nvidia-cuda-runtime-cu12==12.4.127 nvidia-curand-cu12==10.3.5.147 nvidia-cuda-nvrtc-cu12==12.4.127
+cuda="$("$py" -c 'import nvidia.cuda_runtime, nvidia.curand, nvidia.cuda_nvrtc; print(":".join(list(m.__path__)[0]+"/lib" for m in (nvidia.cuda_runtime,nvidia.curand,nvidia.cuda_nvrtc)))')"
+libs="$zluda:$rocm/lib:$cuda:$ORT_LIB"
+export AJI_SRC="$prefix/src/aji" AJI_BUILD_DIR="$prefix/inference"
+echo "[5/7] Build native backend, CLI and self-contained GUI"
+bash "$repo/tools/zluda/build_native.sh" "$prefix/src/onnx/onnx/onnx.proto"
+python3 "$repo/tools/zluda/patch_cli.py" "$prefix/src/cli" "$prefix/src/yosh"
+# Path dependency patch changes Cargo.lock; no --locked on this first resolution.
+(cd "$prefix/src/cli"; cargo build --release --no-default-features --bin mangajanai_upscale)
+cp "$prefix/src/cli/target/release/mangajanai_upscale" "$prefix/inference/"
+dotnet publish "$repo/MangaJaNaiConverterGui/MangaJaNaiConverterGui.csproj" -c Release -r linux-x64 --self-contained true -o "$prefix/app"
+echo "[6/7] Models"
+if [[ -n "$models" ]]; then
+    while IFS= read -r -d '' f; do ln -s "$f" "$prefix/state/models/$(basename "$f")"; done < <(find -L "$models" -maxdepth 1 -type f -name '*.onnx' -print0)
+else
+    model_pack() {
+        local version="$1" name="$2" hash="$3" unpack
+        download "https://github.com/the-database/MangaJaNai/releases/download/$version/$name" "$cache/$name" "$hash"
+        unpack="$(mktemp -d "$prefix/runtime/models.XXXXXXXX")"
+        "$seven" x -y "-o$unpack" "$cache/$name"
+        while IFS= read -r -d '' f; do
+            local dst="$prefix/state/models/$(basename "$f")"
+            [[ ! -e "$dst" ]] || die "duplicate model: $(basename "$f")"
+            mv "$f" "$dst"
+        done < <(find "$unpack" -type f -name '*.onnx' -print0)
+    }
+    model_pack 1.0.0 MangaJaNai_V1_ONNX_fp16.7z 2c3809d712e3e96d107e2a59802186c284fac49d91a211435c8c896432ba27ab
+    model_pack 3.0.0 IllustrationJaNai_V3_ONNX_fp16.7z bd7db0632b37b95b06410e99f95347980010b2ccc54730e2d68501f25bae898c
+    model_pack 3.0.0 IllustrationJaNai_V3_ONNX_fp32.7z 8b38bfdc95f194fb18eaa51d7ca869839ebbb1c29bed1e7a943a65b372d090ac
+fi
+echo "[7/7] Hardware inference and launcher"
+preload="$prefix/inference/libzluda_arch_fix.so:$prefix/inference/libzluda_host_fix.so"
+env LD_PRELOAD="$preload" LD_LIBRARY_PATH="$libs" AJI_ZLUDA_DEBUG=0 \
+    "$prefix/inference/mangajanai_upscale" --list-devices --backend zluda --aji-dir "$prefix/inference" | tee "$prefix/logs/devices.json"
+smoke_model="$prefix/state/models/2x_MangaJaNai_1200p_V1_ESRGAN_70k_fp16.onnx"
+[[ -f "$smoke_model" ]] || die "ESRGAN smoke model is required: $smoke_model"
+(cd "$prefix/logs"; env LD_PRELOAD="$preload" LD_LIBRARY_PATH="$libs" AJI_ZLUDA_DEBUG=0 \
+    "$prefix/inference/aji_zluda_smoke" "$smoke_model" 64 multi | tee smoke.log)
+python3 - "$prefix" <<'PY'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+p = root / "app" / "appstate2.json"
+state = json.loads(p.read_text(encoding="utf-8-sig"))
+state["UpscaleBackend"] = "ZLUDA"
+state["ShowZludaDebugMessages"] = False
+(root / "state" / "appstate2.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
+PY
+# Absolute runtime paths intentionally fixed to this install; no global env.
+{
+    echo '#!/usr/bin/env bash'
+    echo 'set -euo pipefail'
+    echo 'unset LD_PRELOAD LD_LIBRARY_PATH'
+    printf 'export ROCM_PATH=%q HIP_PATH=%q\n' "$rocm" "$rocm"
+    printf 'export ZLUDA_PATCHED_LIBS=%q\n' "$libs"
+    printf 'export ZLUDA_ARCH_FIX=%q ZLUDA_HOST_FIX=%q\n' "$prefix/inference/libzluda_arch_fix.so" "$prefix/inference/libzluda_host_fix.so"
+    printf 'export MANGAJANAI_BACKEND_DIR=%q MANGAJANAI_STATE_DIR=%q\n' "$prefix/inference" "$prefix/state"
+    printf 'exec %q "$@"\n' "$prefix/app/MangaJaNaiConverterGui"
+} > "$prefix/launch.sh"
+chmod +x "$prefix/launch.sh"
+echo "status=bootstrap_dev_passed"
+printf 'Launch: %q\n' "$prefix/launch.sh"
