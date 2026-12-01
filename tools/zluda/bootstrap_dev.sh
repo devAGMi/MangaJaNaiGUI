@@ -4,35 +4,46 @@
 set -euo pipefail
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 usage() {
-    echo "Usage: bash tools/zluda/bootstrap_dev.sh --rocm DIR --prefix NEW_DIR [--models-dir DIR] [--ort-sdk DIR]"
+    echo "Usage: bash tools/zluda/bootstrap_dev.sh (--rocm DIR | --rocm-sha256 HASH) --prefix NEW_DIR [--models-dir DIR] [--ort-sdk DIR] [--register-desktop]"
     echo "Without --models-dir, download the original FP16/FP32 model packs."
-    echo "Requires Linux x86_64, existing ROCm 7.13.0 gfx101X, .NET SDK 10, Rust, C++ and Python."
+    echo "ROCm download: official 7.13.0 gfx101X-dgpu archive, with a trusted expected SHA-256."
+    echo "Requires Linux x86_64, .NET SDK 10, Rust, C++ and Python."
 }
-rocm="" prefix="" models="" ort=""
+rocm="" prefix="" models="" ort="" rocm_sha="" desktop=0
 while (($#)); do
     case "$1" in
         --help|-h) usage; exit 0 ;;
-        --rocm|--prefix|--models-dir|--ort-sdk)
+        --register-desktop) desktop=1; shift;;
+        --rocm|--prefix|--models-dir|--ort-sdk|--rocm-sha256)
             (($# >= 2)) || die "missing value for $1"
             case "$1" in
                 --rocm) rocm="$2";;
                 --prefix) prefix="$2";;
                 --models-dir) models="$2";;
                 --ort-sdk) ort="$2";;
+                --rocm-sha256) rocm_sha="$2";;
             esac
             shift 2;;
         *) die "unknown option: $1";;
     esac
 done
 [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || die "Linux x86_64 required"
-[[ -n "$rocm" && -n "$prefix" ]] || { usage; exit 2; }
+[[ -n "$prefix" ]] || { usage; exit 2; }
+if [[ -n "$rocm" ]]; then
+    [[ -z "$rocm_sha" ]] || die "choose --rocm or --rocm-sha256, not both"
+else
+    [[ "$rocm_sha" =~ ^[a-fA-F0-9]{64}$ ]] || die "trusted ROCm SHA-256 required with --rocm-sha256"
+    rocm_sha="${rocm_sha,,}"
+fi
 for tool in git curl sha256sum tar unzip python3 cargo rustc cc g++ protoc pkg-config dotnet realpath; do
     command -v "$tool" >/dev/null || die "missing build tool: $tool"
 done
 dotnet --list-sdks | grep -q '^10\.' || die ".NET SDK 10 required"
 pkg-config --exists protobuf || die "protobuf development package required"
-rocm="$(realpath -e "$rocm")"
-[[ -x "$rocm/bin/hipcc" && -d "$rocm/lib" ]] || die "invalid ROCm SDK directory"
+if [[ -n "$rocm" ]]; then
+    rocm="$(realpath -e "$rocm")"
+    [[ -x "$rocm/bin/hipcc" && -d "$rocm/lib" ]] || die "invalid ROCm SDK directory"
+fi
 [[ -r /dev/kfd && -w /dev/kfd ]] || die "no read/write access to /dev/kfd"
 [[ ! -e "$prefix" && ! -L "$prefix" ]] || die "prefix must not exist (existing install is never overwritten)"
 prefix="$(realpath -m "$prefix")"
@@ -50,8 +61,6 @@ mkdir -p "$(dirname "$prefix")"
 mkdir "$prefix"
 mkdir -p "$prefix"/{src,runtime,inference,state/models,app,logs}
 trap 'echo "Bootstrap failed; incomplete directory retained: $prefix" >&2' ERR
-export ROCM_PATH="$rocm" HIP_PATH="$rocm"
-export PATH="$rocm/bin:$PATH"
 # Do not inherit experimental loader injections into compilers or GUI.
 unset LD_PRELOAD LD_LIBRARY_PATH
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/mangajanai-zluda/downloads"
@@ -78,6 +87,27 @@ checkout() {
     fi
     git -C "$dest" submodule update --init --recursive
 }
+if [[ -z "$rocm" ]]; then
+    echo "[0/7] Download and extract ROCm 7.13.0 (gfx101X-dgpu)"
+    archive_name=therock-dist-linux-gfx101X-dgpu-7.13.0.tar.gz
+    archive="$cache/$archive_name"
+    download "https://repo.amd.com/rocm/tarball/$archive_name" "$archive" "$rocm_sha"
+    mkdir "$prefix/runtime/rocm"
+    tar --no-same-owner --no-same-permissions -xzf "$archive" -C "$prefix/runtime/rocm"
+    # Support both the flat and single-root archive layouts. Do not choose
+    # arbitrarily between multiple SDKs.
+    mapfile -d '' hipccs < <(find "$prefix/runtime/rocm" -name hipcc -path '*/bin/hipcc' -print0)
+    candidates=()
+    for hipcc in "${hipccs[@]}"; do
+        sdk="$(dirname "$(dirname "$hipcc")")"
+        [[ -x "$hipcc" && -d "$sdk/lib" ]] && candidates+=("$sdk")
+    done
+    [[ "${#candidates[@]}" == 1 ]] || die "unexpected ROCm SDK archive layout"
+    rocm="${candidates[0]}"
+    printf '%s  %s\n' "$rocm_sha" "$archive_name" > "$prefix/logs/rocm-sha256.txt"
+fi
+export ROCM_PATH="$rocm" HIP_PATH="$rocm"
+export PATH="$rocm/bin:$PATH"
 echo "[1/7] HIP device check"
 "$rocm/bin/hipcc" --offload-arch=gfx1010 "$repo/tools/zluda/hip_arch.cpp" -o "$prefix/inference/hip_arch"
 env LD_LIBRARY_PATH="$rocm/lib" "$prefix/inference/hip_arch" | tee "$prefix/logs/hip-devices.tsv"
@@ -184,5 +214,8 @@ PY
     printf 'exec %q "$@"\n' "$prefix/app/MangaJaNaiConverterGui"
 } > "$prefix/launch.sh"
 chmod +x "$prefix/launch.sh"
+if ((desktop)); then
+    python3 "$repo/tools/zluda/register_desktop.py" "$prefix"
+fi
 echo "status=bootstrap_dev_passed"
 printf 'Launch: %q\n' "$prefix/launch.sh"

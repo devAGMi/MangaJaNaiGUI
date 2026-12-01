@@ -776,3 +776,29 @@ for troubleshooting, verified archives cached. No automatic system ROCm
 installation, desktop registration, CI release or updater integration yet.
 No redistributable bundle is produced; third-party license review pending.
 Source only, build/hardware validation pending. Main untouched.
+
+## Bootstrap validated and optional isolated ROCm download
+
+User completed bootstrap through all seven stages, using an existing ROCm
+7.13.0, local original models and copied ORT SDK. .NET publish successful
+(33 warnings). CLI device enumeration RX5700XT, 8573157376 VRAM bytes.
+ESRGAN FP16 original, 351 Conv bias splits, tile64 overlap32, six tiles,
+97x81 -> 194x162, three identical RGB outputs, cancellation OK, exit0 and
+status=bootstrap_dev_passed. The missing MIOpen FindDb warning did not
+prevent inference. Gitleaks local scan: 397 commits, ~16.07 MB, no leaks
+found; not a guarantee. Local main ref missing; use origin/main. Author
+emails include non-noreply addresses; do not print them here. History
+unchanged. No publication or visibility change.
+
+Optional --rocm-sha256 HASH now downloads the official AMD gfx101X-dgpu
+7.13.0 tarball into the cache, verifies an independently supplied expected
+SHA-256 before extraction, and locates the HIP SDK inside the new prefix.
+AMD index: https://repo.amd.com/rocm/tarball/. No publisher digest found;
+no fabricated pin or unchecked download. A digest calculated on an
+existing known-good archive can serve as a reproducibility pin, but is
+not independent publisher authentication. --rocm DIR remains supported.
+No GPU driver install. Only gfx1010 validation; other families not yet
+supported. New --register-desktop optional, or run register_desktop.py
+PREFIX after successful bootstrap; --remove removes just its menu entry.
+No global environment changes. No compiler-free package or updater yet.
+New paths source-reviewed, not executed on AMD here. Main untouched.
