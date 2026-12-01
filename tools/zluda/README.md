@@ -902,3 +902,28 @@ confirmed, other dependencies and corresponding source obligations pending.
 Manual dispatch may not be exposed until workflow exists on default branch;
 first push should trigger if Actions enabled. CI execution not yet verified.
 No changes to upstream deploy workflow, main, or releases.
+
+
+## Hosted build passed; dependency publication review
+
+GitHub Actions run 46561889538 (e2f12d8) completed successfully on
+Ubuntu 24.04. Build-only, archive creation, extraction byte comparison,
+ELF reporting and report upload all passed. GPU inference not run.
+The first YAML validation failure was corrected in e2f12d8. The CI archive
+was not uploaded; only the diagnostics artifact was retained.
+
+Official model release asset SHA-256 metadata matches all three pins:
+MangaJaNai V1 FP16 421712283 bytes, IllustrationJaNai V3 FP16 112554037
+bytes, V3 FP32 234850558 bytes (769116878 total compressed bytes).
+Extraction/download end-to-end still needs a hardware-host install
+without --models-dir. Reuse the working isolated ROCm SDK and trusted
+local bundle; choose a fresh prefix, omit --register-desktop and
+--models-dir. Do not overwrite or delete the working install.
+
+Publication gate: see [dependency license review](DISTRIBUTION.md).
+The exact pinned animejanai-inference and yosh trees do not include
+an identifiable general license. This is an unresolved permission
+question, not proof of a prohibition or a legal determination. Do not
+publish compiled bundles until upstream permission/terms and the full
+corresponding-source and dependency notice obligations are clarified.
+No personal paths, no release uploaded, main untouched.
