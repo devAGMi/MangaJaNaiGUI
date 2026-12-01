@@ -927,3 +927,19 @@ question, not proof of a prohibition or a legal determination. Do not
 publish compiled bundles until upstream permission/terms and the full
 corresponding-source and dependency notice obligations are clarified.
 No personal paths, no release uploaded, main untouched.
+
+## Automatic model installation confirmed; CI hardware test candidate
+
+Tester confirms the binary install without --models-dir works correctly.
+All three official pinned model packs are now exercised by the installer
+on the RX5700XT/CachyOS test host. No individual model fidelity or new
+GPU compatibility inferred. GPLv3 retained; maintainer reports no license
+concerns, but no new upstream licensing documents supplied.
+CI stages a test candidate archive plus compiler-free install.sh entry,
+SHA256SUMS, bootstrap scripts, source revisions, CLI and ZLUDA lockfiles,
+selected notices and build reports. Staging is always validated by CI;
+artifact upload is disabled unless repository variable
+ZLUDA_ENABLE_BINARY_ARTIFACTS=true. No release publishing; full legal and
+corresponding-source review not replaced by selected notices. Hardware
+validation of Ubuntu-built binaries and host ABI (especially libprotobuf)
+remains pending. No changes to main or existing releases.

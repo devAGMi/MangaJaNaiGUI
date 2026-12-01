@@ -1,7 +1,9 @@
 # ZLUDA distribution review (pre-release)
 
-Status: source bootstrap and same-host binary install tested; hosted build
-and package roundtrip tested; public binary distribution **not cleared**.
+Status: source bootstrap, same-host binary install, automatic model download,
+hosted build and package roundtrip tested. The maintainer confirms GPLv3
+for this fork and reports no licensing concerns. Third-party permission and
+corresponding-source obligations must still be verified before distribution.
 
 ## Directly compiled dependencies
 
@@ -45,3 +47,17 @@ NVIDIA/AMD binaries in the project bundle by default.
 
 CI run [46561889538](https://github.com/devAGMi/MangaJaNaiGUI/actions/runs/46561889538)
 succeeded; no hardware inference and no binary upload.
+
+## CI hardware-test candidate (opt-in)
+
+The project retains its original GPLv3 LICENSE unchanged. CI now stages an
+installer candidate locally, containing the binary archive, SHA256SUMS,
+installation scripts, build provenance, resolved CLI/ZLUDA Cargo lockfiles
+and selected upstream notices. This is not a complete corresponding-source
+archive or full license inventory. The candidate is not a GitHub Release.
+Public artifact upload requires the repository variable
+ZLUDA_ENABLE_BINARY_ARTIFACTS=true (Settings > Secrets and variables > Actions
+> Variables), set by the maintainer only after confirming applicable rights
+and satisfying distribution obligations. Reports are always retained.
+A public repository's Actions artifacts are not private test storage.
+No automatic publication or change to upstream license files.

@@ -119,7 +119,26 @@ jobs:
           done
           echo 'hardware_inference=not_run' >> "$CI_REPORT/build-status.txt"
           cat "$CI_REPORT/build-status.txt" >> "$GITHUB_STEP_SUMMARY"
-          echo 'Build/packaging only. No GPU, no model download, no binary publication.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Build/packaging only. No GPU or model download. Binary test artifact upload is opt-in.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stage installer and build provenance
+        run: |
+          set -euo pipefail
+          bash tools/zluda/stage_ci_candidate.sh "$CI_PREFIX" \
+            "$RUNNER_TEMP/MangaJaNaiGUI-linux-zluda-x64.tar.gz" \
+            "$CI_REPORT" "$RUNNER_TEMP/zluda-candidate"
+
+      # Public repositories expose Actions artifacts to signed-in readers.
+      # Do not enable until the maintainer has confirmed distribution rights
+      # and fulfilled the applicable source/notice obligations.
+      - name: Upload opt-in hardware test candidate
+        if: success() && vars.ZLUDA_ENABLE_BINARY_ARTIFACTS == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: MangaJaNaiGUI-linux-zluda-x64-test-${{ github.sha }}
+          path: ${{ runner.temp }}/zluda-candidate/
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload diagnostics only
         if: always()
