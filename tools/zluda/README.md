@@ -817,3 +817,30 @@ only if it matches the fixed pin. A changed archive fails closed. No personal
 filesystem path is recorded. User accepts public Git author email metadata;
 no history rewrite. Archive extraction route not yet hardware-tested.
 Main untouched.
+
+## Full isolated runtime validated; local binary-only installation experiment
+
+User completed verified local ROCm archive extraction, fresh ORT package
+fetch/signature verification, patched builds, GUI publish (33 warnings),
+local model links, RX5700XT device enumeration, ESRGAN FP16 multi-tile
+smoke (97x81 -> 194x162, tile64 overlap32, 351 bias splits), 3/3 byte-identical
+outputs, cancel OK, desktop registration and bootstrap_dev_passed.
+ROCm warning now points at the isolated runtime; old SDK not needed by
+this install. GUI launch after fresh login and real-image test still advised.
+Model links remain external. No need to retain old experimental runtimes
+if other programs and launchers do not use them.
+
+New --build-only path skips GPU enumeration, model download and smoke,
+for future CI; no hardware validation claimed for build-only. New local
+binary_bundle.py packs app and seven allowlisted project build outputs,
+not ROCm/ORT/CUDA wheels/models/state/logs. --bundle FILE --bundle-sha256
+HASH reuses verified project binaries and skips source checkout/build
+including .NET SDK, Cargo, C++ and protoc. Needs Python3/venv/pip, curl,
+archive tools and ABI-compatible host libraries including protobuf. For
+ORT use existing --ort-sdk or trusted --ort-sha256 for exact nupkg;
+source mode still verifies NuGet signatures. New native builds use
+relative ORT RUNPATH; older local binaries may contain absolute build
+paths, so never publish these test bundles. LD_LIBRARY_PATH set by launcher
+still takes precedence. CI baseline, pinned wheel hashes, licensing/source
+redistribution and clean public build artifacts pending. No release uploaded.
+Source-reviewed only; new modes require validation. Main untouched.

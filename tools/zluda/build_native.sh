@@ -15,7 +15,7 @@ g++ -std=c++17 -O2 -shared -fPIC \
     tools/zluda/aji_img_zluda.cpp tools/zluda/onnx_rewrite.cpp "$tmp/onnx.pb.cc" \
     "$AJI_SRC/src/core/tiling.cpp" \
     -I"$tmp" -I"$AJI_SRC/include" -I"$AJI_SRC/src" -I"$ORT_INCLUDE" \
-    $(pkg-config --cflags protobuf) -L"$ORT_LIB" -Wl,-rpath,"$ORT_LIB" \
+    $(pkg-config --cflags protobuf) -L"$ORT_LIB" -Wl,-rpath,'$ORIGIN/../runtime/ort/runtimes/linux-x64/native' \
     -lonnxruntime $(pkg-config --libs protobuf) -pthread -ldl -o "$output/libaji_zluda.so"
 g++ -std=c++17 -O2 tools/zluda/aji_zluda_smoke.cpp \
     -I"$AJI_SRC/include" -L"$output" -Wl,-rpath,'$ORIGIN' -laji_zluda -o "$output/aji_zluda_smoke"

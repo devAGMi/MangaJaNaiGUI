@@ -7,15 +7,20 @@ usage() {
     echo "Usage: bash tools/zluda/bootstrap_dev.sh --prefix NEW_DIR [--rocm DIR | --rocm-archive FILE] [--models-dir DIR] [--ort-sdk DIR] [--register-desktop]"
     echo "Without --models-dir, download the original FP16/FP32 model packs."
     echo "By default download and verify the pinned ROCm 7.13.0 gfx101X-dgpu archive; --rocm-archive reuses a local copy."
-    echo "Requires Linux x86_64, .NET SDK 10, Rust, C++ and Python."
+    echo "Requires Linux x86_64, .NET SDK 10, Rust, C++ and Python for source builds."
+    echo "  --build-only: compile without GPU checks or models; intended for a CI builder."
+    echo "  --bundle FILE --bundle-sha256 HASH: install prebuilt project binaries; no compiler or .NET SDK."
+    echo "  Prebuilt mode requires --ort-sdk DIR or --ort-sha256 HASH for the official ORT package."
 }
 readonly rocm_pin="0cb099ec837e1206d710467674a254b07119c72fec765a5316d3703161c7bfe1"
 rocm="" prefix="" models="" ort="" rocm_sha="" rocm_archive="" desktop=0
+build_only=0 bundle="" bundle_sha="" ort_sha=""
 while (($#)); do
     case "$1" in
         --help|-h) usage; exit 0 ;;
         --register-desktop) desktop=1; shift;;
-        --rocm|--prefix|--models-dir|--ort-sdk|--rocm-sha256|--rocm-archive)
+        --build-only) build_only=1; shift;;
+        --rocm|--prefix|--models-dir|--ort-sdk|--rocm-sha256|--rocm-archive|--bundle|--bundle-sha256|--ort-sha256)
             (($# >= 2)) || die "missing value for $1"
             case "$1" in
                 --rocm) rocm="$2";;
@@ -24,6 +29,9 @@ while (($#)); do
                 --ort-sdk) ort="$2";;
                 --rocm-sha256) rocm_sha="$2";;
                 --rocm-archive) rocm_archive="$2";;
+                --bundle) bundle="$2";;
+                --bundle-sha256) bundle_sha="$2";;
+                --ort-sha256) ort_sha="$2";;
             esac
             shift 2;;
         *) die "unknown option: $1";;
@@ -44,23 +52,45 @@ else
         printf '%s  %s\n' "$rocm_sha" "$rocm_archive" | sha256sum -c --status || die "local ROCm archive checksum mismatch"
     fi
 fi
-for tool in git curl sha256sum tar unzip python3 cargo rustc cc g++ protoc pkg-config dotnet realpath; do
-    command -v "$tool" >/dev/null || die "missing build tool: $tool"
+if ((build_only)); then
+    [[ -z "$bundle" && -z "$models" && "$desktop" == 0 ]] || die "--build-only is incompatible with bundle, models or desktop registration"
+fi
+if [[ -n "$bundle" ]]; then
+    [[ "$bundle_sha" =~ ^[0-9a-fA-F]{64}$ ]] || die "trusted bundle SHA-256 required"
+    bundle="$(realpath -e "$bundle")"
+    [[ -f "$bundle" ]] || die "bundle must be a regular file"
+    bundle_sha="${bundle_sha,,}"
+    printf '%s  %s\n' "$bundle_sha" "$bundle" | sha256sum -c --status || die "bundle checksum mismatch"
+    [[ -n "$ort" || -n "$ort_sha" ]] || die "prebuilt mode requires --ort-sdk or --ort-sha256"
+else
+    [[ -z "$bundle_sha" ]] || die "--bundle-sha256 requires --bundle"
+    for tool in git cargo rustc cc g++ protoc pkg-config dotnet; do
+        command -v "$tool" >/dev/null || die "missing build tool: $tool"
+    done
+    dotnet --list-sdks | grep -q '^10\.' || die ".NET SDK 10 required"
+    pkg-config --exists protobuf || die "protobuf development package required"
+fi
+if [[ -n "$ort_sha" ]]; then
+    [[ -z "$ort" && "$ort_sha" =~ ^[0-9a-fA-F]{64}$ ]] || die "--ort-sha256 requires a 64-digit digest and no --ort-sdk"
+    ort_sha="${ort_sha,,}"
+fi
+for tool in curl sha256sum tar unzip python3 realpath; do
+    command -v "$tool" >/dev/null || die "missing tool: $tool"
 done
-dotnet --list-sdks | grep -q '^10\.' || die ".NET SDK 10 required"
-pkg-config --exists protobuf || die "protobuf development package required"
 if [[ -n "$rocm" ]]; then
     rocm="$(realpath -e "$rocm")"
     [[ -x "$rocm/bin/hipcc" && -d "$rocm/lib" ]] || die "invalid ROCm SDK directory"
 fi
-[[ -r /dev/kfd && -w /dev/kfd ]] || die "no read/write access to /dev/kfd"
+if ((!build_only)); then
+    [[ -r /dev/kfd && -w /dev/kfd ]] || die "no read/write access to /dev/kfd"
+fi
 [[ ! -e "$prefix" && ! -L "$prefix" ]] || die "prefix must not exist (existing install is never overwritten)"
 prefix="$(realpath -m "$prefix")"
 [[ "$prefix" != *:* && "$rocm" != *:* ]] || die "colon in loader paths is unsupported"
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 if [[ -n "$models" ]]; then models="$(realpath -e "$models")"; [[ -d "$models" ]] || die "models directory required"; fi
 if [[ -n "$ort" ]]; then ort="$(realpath -e "$ort")"; fi
-if [[ -z "$models" ]]; then
+if [[ -z "$models" && "$build_only" == 0 ]]; then
     if command -v 7zz >/dev/null; then seven=7zz
     elif command -v 7z >/dev/null; then seven=7z
     else die "7zz or 7z required for model downloads"; fi
@@ -123,17 +153,25 @@ if [[ -z "$rocm" ]]; then
 fi
 export ROCM_PATH="$rocm" HIP_PATH="$rocm"
 export PATH="$rocm/bin:$PATH"
-echo "[1/7] HIP device check"
-"$rocm/bin/hipcc" --offload-arch=gfx1010 "$repo/tools/zluda/hip_arch.cpp" -o "$prefix/inference/hip_arch"
-env LD_LIBRARY_PATH="$rocm/lib" "$prefix/inference/hip_arch" | tee "$prefix/logs/hip-devices.tsv"
-awk -F '\t' '$2=="gfx1010" || $2 ~ /^gfx1010:/ {found=1} END{exit !found}' "$prefix/logs/hip-devices.tsv" ||
-    die "this first bootstrap is validated only for gfx1010"
+echo "[1/7] Prepare build or verify binary bundle"
+if [[ -z "$bundle" ]]; then
+    "$rocm/bin/hipcc" --offload-arch=gfx1010 "$repo/tools/zluda/hip_arch.cpp" -o "$prefix/inference/hip_arch"
+else
+    python3 "$repo/tools/zluda/binary_bundle.py" extract "$bundle" "$prefix"
+fi
+if ((!build_only)); then
+    env LD_LIBRARY_PATH="$rocm/lib" "$prefix/inference/hip_arch" | tee "$prefix/logs/hip-devices.tsv"
+    awk -F '\t' '$2=="gfx1010" || $2 ~ /^gfx1010:/ {found=1} END{exit !found}' "$prefix/logs/hip-devices.tsv" ||
+        die "this bootstrap is validated only for gfx1010"
+fi
 echo "[2/7] Fetch pinned sources and ZLUDA binary"
+if [[ -z "$bundle" ]]; then
 checkout https://github.com/vosen/ZLUDA.git "$prefix/src/zluda" refs/tags/v7-preview.21 eb89ae3b23b2abaf8480e496fdd5d51f0651d330
 checkout https://github.com/the-database/animejanai-inference.git "$prefix/src/aji" refs/tags/v0.33.0 5d2aa649052439d988306e0d94e768cfe5fbc116
 checkout https://github.com/the-database/MangaJaNaiCLI.git "$prefix/src/cli" refs/tags/v0.9.6 a41ee4fe0b9641e69faebc58940134a3fc624e68
 checkout https://github.com/the-database/yosh.git "$prefix/src/yosh" 1c4e80e5f15548c49da5426da0556a02fda10c03 1c4e80e5f15548c49da5426da0556a02fda10c03
 checkout https://github.com/onnx/onnx.git "$prefix/src/onnx" refs/tags/v1.16.2 3bf92c03a9f27eba3bda1e5b9e63ea20ec213557
+fi
 asset="$cache/zluda-linux-eb89ae3b.tar.gz"
 download https://github.com/vosen/ZLUDA/releases/download/v7-preview.21/zluda-linux-eb89ae3b.tar.gz "$asset" b02fb8fc0a97b8a0c77aa93cba89fe2ffefc32ba59021bcb07529128955a8a54
 mkdir "$prefix/runtime/zluda-extracted"
@@ -143,19 +181,22 @@ mapfile -d '' drivers < <(find "$prefix/runtime/zluda-extracted" -name libnvcuda
 zluda="$(dirname "${drivers[0]}")"
 # Only local SONAME links in this private runtime.
 [[ -e "$zluda/libcuda.so.1" ]] || ln -s libnvcuda.so "$zluda/libcuda.so.1"
-echo "[3/7] Patch and compile ZLUDA BLAS and shims"
+echo "[3/7] Prepare patched ZLUDA BLAS and shims"
+if [[ -z "$bundle" ]]; then
 python3 "$repo/tools/zluda/patch_zluda_sgeam.py" "$prefix/src/zluda"
 (cd "$prefix/src/zluda"; RUSTFLAGS="-L native=$rocm/lib" cargo build --release --locked -p zluda_blas)
-cp "$prefix/src/zluda/target/release/libcublas.so" "$zluda/libcublas.so.new"
-mv -Tf "$zluda/libcublas.so.new" "$zluda/libcublas.so"
-for major in 11 12 13; do ln -sfn libcublas.so "$zluda/libcublas.so.$major"; done
 "$rocm/bin/hipcc" --offload-arch=gfx1010 -shared -fPIC -O2 "$repo/tools/zluda/zluda_arch_fix.cpp" -o "$prefix/inference/libzluda_arch_fix.so" -ldl
 cc -shared -fPIC -O2 "$repo/tools/zluda/host_callback_fix.c" -o "$prefix/inference/libzluda_host_fix.so" -ldl
+cp "$prefix/src/zluda/target/release/libcublas.so" "$prefix/inference/libcublas.so"
+fi
+cp "$prefix/inference/libcublas.so" "$zluda/libcublas.so.new"
+mv -Tf "$zluda/libcublas.so.new" "$zluda/libcublas.so"
+for major in 11 12 13; do ln -sfn libcublas.so "$zluda/libcublas.so.$major"; done
 echo "[4/7] ONNX Runtime and CUDA runtime dependencies"
 if [[ -z "$ort" ]]; then
     nupkg="$cache/microsoft.ml.onnxruntime.gpu.linux.1.19.2.nupkg"
-    download https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.linux/1.19.2/microsoft.ml.onnxruntime.gpu.linux.1.19.2.nupkg "$nupkg"
-    dotnet nuget verify --all "$nupkg"
+    download https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.linux/1.19.2/microsoft.ml.onnxruntime.gpu.linux.1.19.2.nupkg "$nupkg" "$ort_sha"
+    if [[ -z "$bundle" ]]; then dotnet nuget verify --all "$nupkg"; fi
     ort="$prefix/runtime/ort"
     unzip -q "$nupkg" -d "$ort"
 else
@@ -174,13 +215,20 @@ py="$prefix/runtime/cuda-venv/bin/python"
 cuda="$("$py" -c 'import nvidia.cuda_runtime, nvidia.curand, nvidia.cuda_nvrtc; print(":".join(list(m.__path__)[0]+"/lib" for m in (nvidia.cuda_runtime,nvidia.curand,nvidia.cuda_nvrtc)))')"
 libs="$zluda:$rocm/lib:$cuda:$ORT_LIB"
 export AJI_SRC="$prefix/src/aji" AJI_BUILD_DIR="$prefix/inference"
-echo "[5/7] Build native backend, CLI and self-contained GUI"
+echo "[5/7] Prepare native backend, CLI and self-contained GUI"
+if [[ -z "$bundle" ]]; then
 bash "$repo/tools/zluda/build_native.sh" "$prefix/src/onnx/onnx/onnx.proto"
 python3 "$repo/tools/zluda/patch_cli.py" "$prefix/src/cli" "$prefix/src/yosh"
 # Path dependency patch changes Cargo.lock; no --locked on this first resolution.
 (cd "$prefix/src/cli"; cargo build --release --no-default-features --bin mangajanai_upscale)
 cp "$prefix/src/cli/target/release/mangajanai_upscale" "$prefix/inference/"
 dotnet publish "$repo/MangaJaNaiConverterGui/MangaJaNaiConverterGui.csproj" -c Release -r linux-x64 --self-contained true -o "$prefix/app"
+fi
+if ((build_only)); then
+    echo "status=bootstrap_build_only_passed"
+    echo "No GPU inference tested. Use binary_bundle.py pack to create a local test artifact."
+    exit 0
+fi
 echo "[6/7] Models"
 if [[ -n "$models" ]]; then
     while IFS= read -r -d '' f; do ln -s "$f" "$prefix/state/models/$(basename "$f")"; done < <(find -L "$models" -maxdepth 1 -type f -name '*.onnx' -print0)
