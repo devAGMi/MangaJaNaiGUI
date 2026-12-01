@@ -515,6 +515,15 @@ namespace MangaJaNaiConverterGui.ViewModels
             set => this.RaiseAndSetIfChanged(ref _useNativeKernels, value);
         }
 
+        // Persist independently of the selected backend. Read at child launch.
+        private bool _showZludaDebugMessages;
+        [DataMember]
+        public bool ShowZludaDebugMessages
+        {
+            get => _showZludaDebugMessages;
+            set => this.RaiseAndSetIfChanged(ref _showZludaDebugMessages, value);
+        }
+
         // Which inference backend upscales: Auto (TensorRT-RTX where its component is installed, then
         // TensorRT when it can run, else DirectML), TensorRT, TensorRT-RTX or DirectML. See
         // UpscaleBackends.
@@ -1782,13 +1791,22 @@ namespace MangaJaNaiConverterGui.ViewModels
                 process.StartInfo.StandardOutputEncoding = Encoding.UTF8;
                 process.StartInfo.StandardErrorEncoding = Encoding.UTF8;
                 SetBackendEnvironment(process.StartInfo);
+                // Snapshot the child configuration for this run; older shims
+                // may ignore AJI_ZLUDA_DEBUG and still emit routine messages.
+                bool quietZluda = UpscaleBackends.ZludaAvailable &&
+                    process.StartInfo.Environment.TryGetValue("AJI_ZLUDA_DEBUG", out var debugValue) &&
+                    debugValue == "0" &&
+                    Enumerable.Range(0, Math.Max(0, process.StartInfo.ArgumentList.Count - 1))
+                        .Any(i => process.StartInfo.ArgumentList[i] == "--backend" &&
+                            process.StartInfo.ArgumentList[i + 1] == UpscaleBackends.CliZluda);
 
                 Directory.CreateDirectory(_backendService.LogsDirectory);
                 using (var outputFile = new StreamWriter(Path.Combine(_backendService.LogsDirectory, "upscale.log"), append: false))
                 {
                     process.ErrorDataReceived += (sender, e) =>
                     {
-                        if (!string.IsNullOrEmpty(e.Data))
+                        if (!string.IsNullOrEmpty(e.Data) &&
+                            !(quietZluda && UpscaleBackends.IsRoutineZludaDiagnostic(e.Data)))
                         {
                             outputFile.WriteLine(e.Data); // Write the output to the log file
                             ConsoleQueueEnqueue(e.Data);
@@ -1797,7 +1815,8 @@ namespace MangaJaNaiConverterGui.ViewModels
 
                     process.OutputDataReceived += (sender, e) =>
                     {
-                        if (!string.IsNullOrEmpty(e.Data))
+                        if (!string.IsNullOrEmpty(e.Data) &&
+                            !(quietZluda && UpscaleBackends.IsRoutineZludaDiagnostic(e.Data)))
                         {
                             if (e.Data.StartsWith("PROGRESS="))
                             {
@@ -1961,6 +1980,8 @@ namespace MangaJaNaiConverterGui.ViewModels
             {
                 if (arguments[i] != "--backend" || arguments[i + 1] != UpscaleBackends.CliZluda)
                     continue;
+                // The GUI setting takes precedence over the launching shell.
+                startInfo.Environment["AJI_ZLUDA_DEBUG"] = ShowZludaDebugMessages ? "1" : "0";
                 var libs = Environment.GetEnvironmentVariable("ZLUDA_PATCHED_LIBS");
                 startInfo.Environment["LD_LIBRARY_PATH"] = string.IsNullOrWhiteSpace(libs) ? dir : libs + ":" + dir;
                 var preloads = new[] { Environment.GetEnvironmentVariable("ZLUDA_ARCH_FIX"),

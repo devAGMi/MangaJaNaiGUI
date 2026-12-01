@@ -35,6 +35,20 @@ namespace MangaJaNaiConverterGui.Services
         public const string CliZluda = "zluda";
         public static bool ZludaAvailable => OperatingSystem.IsLinux();
 
+        // Filter only the known successful shim diagnostics, not entire
+        // ARCH-FIX/HOST-FIX prefixes (those also carry real failures).
+        public static bool IsRoutineZludaDiagnostic(string line)
+        {
+            return line == "[HOST-FIX] Stream synchronized; executing ORT callback"
+                || line == "[ARCH-FIX] HIP status=0"
+                || System.Text.RegularExpressions.Regex.IsMatch(line,
+                    @"\A\[ARCH-FIX\] Function intercepted, device=-?\d+\z")
+                || System.Text.RegularExpressions.Regex.IsMatch(line,
+                    @"\A\[ARCH-FIX\] caller=.+ arch=gfx[0-9a-zA-Z_:+\-]+\z")
+                || System.Text.RegularExpressions.Regex.IsMatch(line,
+                    @"\A\[ARCH-FIX\] Architecture normalized: gfx[0-9a-zA-Z]+\z");
+        }
+
         // DirectML and TensorRT-RTX run on Windows only (libaji builds neither for Linux), so on Linux
         // TensorRT is the one backend and Auto means TensorRT. The App Settings choices follow these.
         public static bool DirectMlAvailable => OperatingSystem.IsWindows();

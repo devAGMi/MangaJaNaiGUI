@@ -730,3 +730,20 @@ guard only informational messages with the same environment variable,
 retain failure logs and architecture normalization logic, then rebuild
 with the same hipcc command. No global stderr suppression. Source edit
 not compiled here. Main untouched.
+
+## GUI ZLUDA debug toggle
+
+App Settings > Upscale Settings > Show ZLUDA debug messages, visible for
+explicit Linux ZLUDA selection, default false, persisted as DataMember
+ShowZludaDebugMessages. Disabled during upscale; changes affect next child
+launch. SetBackendEnvironment passes AJI_ZLUDA_DEBUG=0/1 to explicit ZLUDA
+children, overriding inherited setting. RunCommand captures the choice at
+launch and in quiet mode filters ONLY known routine success messages from
+both stdout/stderr before the internal console and upscale.log, including
+older local shims that ignore the environment variable. Nonzero HIP status,
+callback synchronization errors, unknown shim messages, AJI model rewrite
+summaries and CLI progress/error protocol remain visible. No filtering for
+other backends. GUI-only change; no native rebuild required. Recompiled
+shims still recommended to avoid generating the unused messages at source.
+C#/XAML source reviewed, build/runtime validation pending on user's host.
+Main untouched.
