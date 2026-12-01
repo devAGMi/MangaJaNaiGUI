@@ -26,6 +26,12 @@ cp "$build/src/zluda/Cargo.lock" "$dest/build-info/ZLUDA.Cargo.lock"
 cp "$build/src/cli/LICENSE" "$dest/notices/MangaJaNaiCLI-LICENSE"
 cp "$build/src/zluda/LICENSE-MIT" "$dest/notices/ZLUDA-LICENSE-MIT"
 cp "$build/src/zluda/LICENSE-APACHE" "$dest/notices/ZLUDA-LICENSE-APACHE"
+if [[ -n "${AJI_PROTOBUF_STATIC_SDK:-}" ]]; then
+    pb_src="$(dirname "$AJI_PROTOBUF_STATIC_SDK")/src"
+    printf 'protobuf %s\n' "$(git -C "$pb_src" rev-parse HEAD)" >> "$dest/build-info/source-revisions.txt"
+    cp "$pb_src/LICENSE" "$dest/notices/Protobuf-LICENSE"
+    cp "$root/tools/zluda/build_protobuf_static.sh" "$dest/tools/zluda/"
+fi
 # These are build records, NOT a complete corresponding-source archive.
 # Public upload is separately gated by the maintainer.
 (

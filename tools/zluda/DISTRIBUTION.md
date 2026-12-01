@@ -61,3 +61,14 @@ ZLUDA_ENABLE_BINARY_ARTIFACTS=true (Settings > Secrets and variables > Actions
 and satisfying distribution obligations. Reports are always retained.
 A public repository's Actions artifacts are not private test storage.
 No automatic publication or change to upstream license files.
+
+## Static Protobuf candidate
+
+Ubuntu-built first candidate failed to load on CachyOS because
+libprotobuf.so.32 is not installed. The replacement CI links pinned
+[Protobuf v21.12](https://github.com/protocolbuffers/protobuf/tree/f0dc78d7e6e331b8c6bb2d5283e06aa26883ca7c)
+statically (BSD-style upstream LICENSE), records its revision and stages
+its notice. Build recipe is build_protobuf_static.sh. Matching protoc and
+headers come from the same source. Record the dependency as part of the
+applicable corresponding-source/notice inventory. This does not clear the
+existing distribution review. Hardware portability remains to be tested.

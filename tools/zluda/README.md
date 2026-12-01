@@ -943,3 +943,23 @@ ZLUDA_ENABLE_BINARY_ARTIFACTS=true. No release publishing; full legal and
 corresponding-source review not replaced by selected notices. Hardware
 validation of Ubuntu-built binaries and host ABI (especially libprotobuf)
 remains pending. No changes to main or existing releases.
+
+## Ubuntu candidate fails on Arch: static Protobuf portability experiment
+
+CI run 46565632309 attempt2 uploaded the test bundle. On CachyOS the
+installer reached stage7, then libaji_zluda.so dlopen failed. User's ldd,
+readelf and ctypes.CDLL confirmed the single missing direct loader
+dependency libprotobuf.so.32 (Ubuntu build); host has libprotobuf.so.36.1.0.
+ORT resolves in isolated runtime; no symlink between incompatible SONAMEs.
+New CI builds pinned Protobuf v21.12 (f0dc78d7e6e331b8c6bb2d5283e06aa26883ca7c)
+from source as PIC static archive, with matching protoc/headers, no zlib
+or tests. build_native.sh optionally takes AJI_PROTOBUF_STATIC_SDK;
+source installations retain system Protobuf by default. Static archive
+symbols hidden via --exclude-libs and link rejects unresolved references.
+CI rejects direct shared Protobuf NEEDED on backend/smoke, tests ctypes
+load on builder with no loader overrides (no GPU inference), records
+source revision and includes Protobuf license in candidate. This fixes the
+identified SONAME dependency by design, not a general distro ABI guarantee.
+Arch/Ubuntu/Debian/Fedora package formats and separate builds can follow
+if real ABI differences remain. No release or main changes. CI and host
+retest pending.

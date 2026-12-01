@@ -83,11 +83,33 @@ jobs:
             pkg-config --modversion protobuf
           } > "$CI_REPORT/build-environment.txt"
 
+      - name: Build pinned static Protobuf SDK
+        run: |
+          bash tools/zluda/build_protobuf_static.sh "$RUNNER_TEMP/zluda-protobuf"
+          echo "AJI_PROTOBUF_STATIC_SDK=$RUNNER_TEMP/zluda-protobuf/sdk" >> "$GITHUB_ENV"
+          {
+            echo 'protobuf_linkage=static_pic'
+            echo 'protobuf_source=f0dc78d7e6e331b8c6bb2d5283e06aa26883ca7c'
+            "$RUNNER_TEMP/zluda-protobuf/sdk/bin/protoc" --version
+          } >> "$CI_REPORT/build-environment.txt"
+
       - name: Build without GPU or models
         run: |
           set -euo pipefail
           bash tools/zluda/bootstrap_dev.sh --prefix "$CI_PREFIX" --build-only
           echo 'status=bootstrap_build_only_passed' > "$CI_REPORT/build-status.txt"
+
+      - name: Verify native loader portability (no GPU)
+        run: |
+          set -euo pipefail
+          for f in "$CI_PREFIX/inference/libaji_zluda.so" "$CI_PREFIX/inference/aji_zluda_smoke"; do
+            if readelf -d "$f" | grep -E 'NEEDED.*libprotobuf'; then
+              echo "::error::Unexpected shared Protobuf dependency"
+              exit 1
+            fi
+          done
+          env -u LD_PRELOAD -u LD_LIBRARY_PATH python3 -c 'import ctypes,sys; ctypes.CDLL(sys.argv[1]); print("native_dlopen=ok")' "$CI_PREFIX/inference/libaji_zluda.so"
+          echo 'status=static_protobuf_dlopen_passed' >> "$CI_REPORT/build-status.txt"
 
       - name: Pack and verify local archive
         run: |
