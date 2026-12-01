@@ -802,3 +802,18 @@ supported. New --register-desktop optional, or run register_desktop.py
 PREFIX after successful bootstrap; --remove removes just its menu entry.
 No global environment changes. No compiler-free package or updater yet.
 New paths source-reviewed, not executed on AMD here. Main untouched.
+
+## RDNA1 ROCm archive pin supplied by hardware tester
+
+The original ROCm 7.13.0 gfx101X-dgpu archive retained by the tester has
+SHA-256 0cb099ec837e1206d710467674a254b07119c72fec765a5316d3703161c7bfe1.
+This is a tester-provided known-good archive pin, NOT an AMD-published
+checksum or independent authentication. Official source URL remains
+https://repo.amd.com/rocm/tarball/therock-dist-linux-gfx101X-dgpu-7.13.0.tar.gz.
+Default bootstrap now downloads and checks this exact digest. Local archive
+reuse: --rocm-archive FILE, with the same mandatory digest. --rocm DIR
+continues to use an existing SDK. --rocm-sha256 is retained for compatibility
+only if it matches the fixed pin. A changed archive fails closed. No personal
+filesystem path is recorded. User accepts public Git author email metadata;
+no history rewrite. Archive extraction route not yet hardware-tested.
+Main untouched.

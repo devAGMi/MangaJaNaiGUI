@@ -4,17 +4,18 @@
 set -euo pipefail
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 usage() {
-    echo "Usage: bash tools/zluda/bootstrap_dev.sh (--rocm DIR | --rocm-sha256 HASH) --prefix NEW_DIR [--models-dir DIR] [--ort-sdk DIR] [--register-desktop]"
+    echo "Usage: bash tools/zluda/bootstrap_dev.sh --prefix NEW_DIR [--rocm DIR | --rocm-archive FILE] [--models-dir DIR] [--ort-sdk DIR] [--register-desktop]"
     echo "Without --models-dir, download the original FP16/FP32 model packs."
-    echo "ROCm download: official 7.13.0 gfx101X-dgpu archive, with a trusted expected SHA-256."
+    echo "By default download and verify the pinned ROCm 7.13.0 gfx101X-dgpu archive; --rocm-archive reuses a local copy."
     echo "Requires Linux x86_64, .NET SDK 10, Rust, C++ and Python."
 }
-rocm="" prefix="" models="" ort="" rocm_sha="" desktop=0
+readonly rocm_pin="0cb099ec837e1206d710467674a254b07119c72fec765a5316d3703161c7bfe1"
+rocm="" prefix="" models="" ort="" rocm_sha="" rocm_archive="" desktop=0
 while (($#)); do
     case "$1" in
         --help|-h) usage; exit 0 ;;
         --register-desktop) desktop=1; shift;;
-        --rocm|--prefix|--models-dir|--ort-sdk|--rocm-sha256)
+        --rocm|--prefix|--models-dir|--ort-sdk|--rocm-sha256|--rocm-archive)
             (($# >= 2)) || die "missing value for $1"
             case "$1" in
                 --rocm) rocm="$2";;
@@ -22,6 +23,7 @@ while (($#)); do
                 --models-dir) models="$2";;
                 --ort-sdk) ort="$2";;
                 --rocm-sha256) rocm_sha="$2";;
+                --rocm-archive) rocm_archive="$2";;
             esac
             shift 2;;
         *) die "unknown option: $1";;
@@ -30,10 +32,17 @@ done
 [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || die "Linux x86_64 required"
 [[ -n "$prefix" ]] || { usage; exit 2; }
 if [[ -n "$rocm" ]]; then
-    [[ -z "$rocm_sha" ]] || die "choose --rocm or --rocm-sha256, not both"
+    [[ -z "$rocm_sha" && -z "$rocm_archive" ]] || die "choose existing ROCm SDK or archive, not both"
 else
-    [[ "$rocm_sha" =~ ^[a-fA-F0-9]{64}$ ]] || die "trusted ROCm SHA-256 required with --rocm-sha256"
-    rocm_sha="${rocm_sha,,}"
+    if [[ -n "$rocm_sha" ]]; then
+        [[ "${rocm_sha,,}" == "$rocm_pin" ]] || die "ROCm digest differs from the validated archive pin"
+    fi
+    rocm_sha="$rocm_pin"
+    if [[ -n "$rocm_archive" ]]; then
+        rocm_archive="$(realpath -e "$rocm_archive")"
+        [[ -f "$rocm_archive" ]] || die "ROCm archive must be a regular file"
+        printf '%s  %s\n' "$rocm_sha" "$rocm_archive" | sha256sum -c --status || die "local ROCm archive checksum mismatch"
+    fi
 fi
 for tool in git curl sha256sum tar unzip python3 cargo rustc cc g++ protoc pkg-config dotnet realpath; do
     command -v "$tool" >/dev/null || die "missing build tool: $tool"
@@ -90,8 +99,14 @@ checkout() {
 if [[ -z "$rocm" ]]; then
     echo "[0/7] Download and extract ROCm 7.13.0 (gfx101X-dgpu)"
     archive_name=therock-dist-linux-gfx101X-dgpu-7.13.0.tar.gz
-    archive="$cache/$archive_name"
-    download "https://repo.amd.com/rocm/tarball/$archive_name" "$archive" "$rocm_sha"
+    if [[ -n "$rocm_archive" ]]; then
+        archive="$rocm_archive"
+        echo "Using verified local ROCm archive"
+    else
+        archive="$cache/$archive_name"
+        download "https://repo.amd.com/rocm/tarball/$archive_name" "$archive" "$rocm_sha"
+    fi
+    printf '%s  %s\n' "$rocm_sha" "$archive" | sha256sum -c --status || die "ROCm archive checksum mismatch"
     mkdir "$prefix/runtime/rocm"
     tar --no-same-owner --no-same-permissions -xzf "$archive" -C "$prefix/runtime/rocm"
     # Support both the flat and single-root archive layouts. Do not choose
