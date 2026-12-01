@@ -18,4 +18,4 @@ g++ -std=c++17 -O2 -shared -fPIC \
     $(pkg-config --cflags protobuf) -L"$ORT_LIB" -Wl,-rpath,'$ORIGIN/../runtime/ort/runtimes/linux-x64/native' \
     -lonnxruntime $(pkg-config --libs protobuf) -pthread -ldl -o "$output/libaji_zluda.so"
 g++ -std=c++17 -O2 tools/zluda/aji_zluda_smoke.cpp \
-    -I"$AJI_SRC/include" -L"$output" -Wl,-rpath,'$ORIGIN' -laji_zluda -o "$output/aji_zluda_smoke"
+    -I"$AJI_SRC/include" -L"$output" -Wl,-rpath-link,"$ORT_LIB" -Wl,-rpath,'$ORIGIN' -laji_zluda -o "$output/aji_zluda_smoke"

@@ -878,3 +878,27 @@ installation. Older packed native binary may have an absolute RUNPATH to
 the earlier build, so verify loader mappings before claiming relocation.
 Package generation confirmed; prebuilt inference and clean CI pending.
 No personal filesystem paths added. Main untouched.
+
+## Local prebuilt install confirmed; first hosted CI build
+
+Tester confirms prebuilt install and operation succeeded on CachyOS/RX5700XT
+using the local bundle, existing isolated ROCm and local model links.
+This validates same-host installation without compiling, not portability to
+another distribution or independence of the earlier absolute RUNPATH.
+Model pack auto-download is implemented, not yet exercised end-to-end.
+
+New .github/workflows/zluda-build.yml is a separate read-only CI workflow
+restricted to experimental/linux-zluda; push trigger for relevant changes.
+Ubuntu 24.04 hosted runner, .NET10, Rust stable and system Protobuf.
+Exact toolchain versions recorded, not yet fully pinned. It removes unused
+SDKs on the disposable hosted runner and checks disk space, runs the same
+pinned bootstrap in build-only mode (no /dev/kfd, models or inference),
+packs binaries, validates archive roundtrip, reports ELF NEEDED/RUNPATH
+and required GLIBC/GLIBCXX/CXXABI versions. Native smoke linker gets an
+explicit rpath-link for ORT dependencies during build (not runtime RPATH).
+Only reports/checksums are uploaded: no public binaries or release pending
+license/source review. ZLUDA MIT/Apache license files and CLI GPLv3
+confirmed, other dependencies and corresponding source obligations pending.
+Manual dispatch may not be exposed until workflow exists on default branch;
+first push should trigger if Actions enabled. CI execution not yet verified.
+No changes to upstream deploy workflow, main, or releases.

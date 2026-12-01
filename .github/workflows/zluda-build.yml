@@ -1,0 +1,132 @@
+name: ZLUDA experimental build
+
+on:
+  push:
+    branches: [experimental/linux-zluda]
+    paths:
+      - 'tools/zluda/**'
+      - 'MangaJaNaiConverterGui/**'
+      - '.github/workflows/zluda-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zluda-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/experimental/linux-zluda'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      CI_PREFIX: ${{ runner.temp }}/mangajanai-zluda-build
+      CI_REPORT: ${{ runner.temp }}/zluda-report
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Prepare hosted runner space
+        run: |
+          set -euo pipefail
+          mkdir -p "$CI_REPORT"
+          df -h "$RUNNER_TEMP"
+          # Only disposable GitHub-hosted runners; never run on a user PC.
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/swift
+          sudo apt-get clean
+          df -h "$RUNNER_TEMP"
+          # Large pinned ROCm archive, unpacked SDK and Rust build trees.
+          free_kib=$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
+          if (( free_kib < 28 * 1024 * 1024 )); then
+            echo "::error::Insufficient disk space for the full ROCm SDK and build trees."
+            exit 1
+          fi
+
+      - name: Install native build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang cmake ninja-build pkg-config \
+            protobuf-compiler libprotobuf-dev libssl-dev \
+            python3 python3-venv python3-pip curl ca-certificates \
+            git unzip binutils file
+          rustup update stable
+          rustup default stable
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: '10.x'
+
+      - name: Check scripts and record build environment
+        run: |
+          set -euo pipefail
+          bash -n tools/zluda/bootstrap_dev.sh
+          bash -n tools/zluda/build_native.sh
+          python3 -m py_compile tools/zluda/binary_bundle.py tools/zluda/register_desktop.py \
+            tools/zluda/patch_cli.py tools/zluda/patch_zluda_sgeam.py
+          {
+            printf 'commit=%s\n' "$GITHUB_SHA"
+            cat /etc/os-release
+            getconf GNU_LIBC_VERSION
+            g++ --version
+            rustc --version
+            cargo --version
+            dotnet --version
+            protoc --version
+            pkg-config --modversion protobuf
+          } > "$CI_REPORT/build-environment.txt"
+
+      - name: Build without GPU or models
+        run: |
+          set -euo pipefail
+          bash tools/zluda/bootstrap_dev.sh --prefix "$CI_PREFIX" --build-only
+          echo 'status=bootstrap_build_only_passed' > "$CI_REPORT/build-status.txt"
+
+      - name: Pack and verify local archive
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/MangaJaNaiGUI-linux-zluda-x64.tar.gz"
+          python3 tools/zluda/binary_bundle.py pack "$CI_PREFIX" "$archive"
+          (cd "$RUNNER_TEMP"; sha256sum "$(basename "$archive")") > "$CI_REPORT/SHA256SUMS"
+          du -h "$archive" | cut -f1 > "$CI_REPORT/bundle-size.txt"
+          mkdir -p "$RUNNER_TEMP/zluda-extract-check"/{app,inference}
+          python3 tools/zluda/binary_bundle.py extract "$archive" "$RUNNER_TEMP/zluda-extract-check"
+          diff -qr "$CI_PREFIX/app" "$RUNNER_TEMP/zluda-extract-check/app"
+          for name in hip_arch aji_zluda_smoke libaji_zluda.so libzluda_arch_fix.so libzluda_host_fix.so mangajanai_upscale libcublas.so; do
+            cmp "$CI_PREFIX/inference/$name" "$RUNNER_TEMP/zluda-extract-check/inference/$name"
+          done
+          echo 'status=bundle_roundtrip_passed' >> "$CI_REPORT/build-status.txt"
+
+      - name: Record ELF requirements (no GPU inference)
+        run: |
+          set -euo pipefail
+          for f in "$CI_PREFIX"/inference/*; do
+            test -f "$f" || continue
+            if ! readelf -h "$f" >/dev/null 2>&1; then continue; fi
+            {
+              printf '\n[%s]\n' "$(basename "$f")"
+              readelf -d "$f" | grep -E 'NEEDED|RPATH|RUNPATH' || true
+              printf 'Required version symbols:\n'
+              readelf --version-info "$f" | grep -oE '(GLIBCXX|GLIBC|CXXABI)_[0-9.]+' | sort -Vu || true
+            } >> "$CI_REPORT/elf-requirements.txt"
+          done
+          echo 'hardware_inference=not_run' >> "$CI_REPORT/build-status.txt"
+          cat "$CI_REPORT/build-status.txt" >> "$GITHUB_STEP_SUMMARY"
+          echo 'Build/packaging only. No GPU, no model download, no binary publication.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload diagnostics only
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: zluda-build-report-${{ github.sha }}
+          path: ${{ runner.temp }}/zluda-report/
+          if-no-files-found: warn
+          retention-days: 7
