@@ -5,6 +5,7 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef int (*sync_fn)(void *);
@@ -33,7 +34,9 @@ int cudaLaunchHostFunc(void *stream, void (*callback)(void *), void *data)
         if (sync) {
             result = sync(stream);
             if (result == 0) {
-                fprintf(stderr, "[HOST-FIX] Stream synchronized; executing ORT callback\n");
+                const char *debug = getenv("AJI_ZLUDA_DEBUG");
+                if (debug && strcmp(debug, "1") == 0)
+                    fprintf(stderr, "[HOST-FIX] Stream synchronized; executing ORT callback\n");
                 callback(data);
             } else {
                 fprintf(stderr, "[HOST-FIX] Stream synchronization failed: %d\n", result);

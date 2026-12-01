@@ -717,3 +717,16 @@ state, patched CLI copied/symlinked to inference directory, original
 models symlinked into state/models. Build dotnet SDK10.0. Explicit fixed
 tile256 FDAT/DAT2,128 HAT for initial GUI test; no automatic VRAM estimation.
 C#/XAML changes source-reviewed, not compiled here. Main untouched.
+
+## GUI development build confirmed; quiet shim logging
+
+User confirms .NET 10 GUI builds (33 compiler warnings, no errors) and
+works. Workload check warning did not block compilation. Repetitive shim
+success logs flood console. host_callback_fix.c now logs successful ORT
+callbacks only when AJI_ZLUDA_DEBUG=1; errors remain unconditional and
+synchronization/callback behavior unchanged. Rebuild the existing host
+shim at ZLUDA_HOST_FIX path. Local zluda_arch_fix.cpp is not tracked here;
+guard only informational messages with the same environment variable,
+retain failure logs and architecture normalization logic, then rebuild
+with the same hipcc command. No global stderr suppression. Source edit
+not compiled here. Main untouched.
