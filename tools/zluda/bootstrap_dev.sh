@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Experimental source bootstrap for the validated RX 5700 XT stack.
+# Experimental source bootstrap: validated gfx1010 and opt-in gfx1200.
 # Does not install drivers, change system configuration or publish a release.
 set -euo pipefail
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 usage() {
-    echo "Usage: bash tools/zluda/bootstrap_dev.sh --prefix NEW_DIR [--rocm DIR | --rocm-archive FILE] [--models-dir DIR] [--ort-sdk DIR] [--register-desktop]"
+    echo "Usage: bash tools/zluda/bootstrap_dev.sh --prefix NEW_DIR [--gpu-arch gfx1010|gfx1200] [--rocm DIR | --rocm-archive FILE] [--models-dir DIR] [--ort-sdk DIR] [--register-desktop]"
     echo "Without --models-dir, download the original FP16/FP32 model packs."
-    echo "By default download and verify the pinned ROCm 7.13.0 gfx101X-dgpu archive; --rocm-archive reuses a local copy."
+    echo "Default gfx1010: download and verify the pinned ROCm 7.13.0 gfx101X-dgpu archive."
+    echo "Experimental gfx1200: use a trusted ROCm 7.13.0 gfx120X SDK (--rocm DIR) or supply its independently verified --rocm-sha256 HASH (optionally --rocm-archive FILE)."
+    echo "gfx1200 requires exactly one visible HIP device; mixed-GPU systems must select it before installation."
     echo "Requires Linux x86_64, .NET SDK 10, Rust, C++ and Python for source builds."
     echo "  --build-only: compile without GPU checks or models; intended for a CI builder."
     echo "  --bundle FILE --bundle-sha256 HASH: install prebuilt project binaries; no compiler or .NET SDK."
@@ -14,7 +16,8 @@ usage() {
 }
 # Digest of the official package downloaded and signature-verified in the hardware test.
 readonly ort_pin="005c253fbf49950fd5d72786b574bb9be9e91e96922942dcd27366bbef059418"
-readonly rocm_pin="0cb099ec837e1206d710467674a254b07119c72fec765a5316d3703161c7bfe1"
+readonly gfx1010_rocm_pin="0cb099ec837e1206d710467674a254b07119c72fec765a5316d3703161c7bfe1"
+gpu_arch=gfx1010
 rocm="" prefix="" models="" ort="" rocm_sha="" rocm_archive="" desktop=0
 build_only=0 bundle="" bundle_sha="" ort_sha=""
 while (($#)); do
@@ -22,9 +25,10 @@ while (($#)); do
         --help|-h) usage; exit 0 ;;
         --register-desktop) desktop=1; shift;;
         --build-only) build_only=1; shift;;
-        --rocm|--prefix|--models-dir|--ort-sdk|--rocm-sha256|--rocm-archive|--bundle|--bundle-sha256|--ort-sha256)
+        --gpu-arch|--rocm|--prefix|--models-dir|--ort-sdk|--rocm-sha256|--rocm-archive|--bundle|--bundle-sha256|--ort-sha256)
             (($# >= 2)) || die "missing value for $1"
             case "$1" in
+                --gpu-arch) gpu_arch="$2";;
                 --rocm) rocm="$2";;
                 --prefix) prefix="$2";;
                 --models-dir) models="$2";;
@@ -41,13 +45,27 @@ while (($#)); do
 done
 [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || die "Linux x86_64 required"
 [[ -n "$prefix" ]] || { usage; exit 2; }
+case "$gpu_arch" in
+    gfx1010) archive_name=therock-dist-linux-gfx101X-dgpu-7.13.0.tar.gz; rocm_pin="$gfx1010_rocm_pin";;
+    gfx1200)
+        archive_name=therock-dist-linux-gfx120X-all-7.13.0.tar.gz
+        rocm_pin="" # No independently verified project pin yet.
+        [[ -z "${HSA_OVERRIDE_GFX_VERSION:-}" ]] || die "unset HSA_OVERRIDE_GFX_VERSION for the RDNA4 test"
+        ;;
+    *) die "unsupported GPU profile: $gpu_arch";;
+esac
 if [[ -n "$rocm" ]]; then
     [[ -z "$rocm_sha" && -z "$rocm_archive" ]] || die "choose existing ROCm SDK or archive, not both"
 else
-    if [[ -n "$rocm_sha" ]]; then
-        [[ "${rocm_sha,,}" == "$rocm_pin" ]] || die "ROCm digest differs from the validated archive pin"
+    if [[ -n "$rocm_pin" ]]; then
+        if [[ -n "$rocm_sha" ]]; then
+            [[ "${rocm_sha,,}" == "$rocm_pin" ]] || die "ROCm digest differs from the validated archive pin"
+        fi
+        rocm_sha="$rocm_pin"
+    else
+        [[ "$rocm_sha" =~ ^[0-9a-fA-F]{64}$ ]] || die "gfx1200 requires --rocm DIR or an independently verified --rocm-sha256 HASH"
+        rocm_sha="${rocm_sha,,}"
     fi
-    rocm_sha="$rocm_pin"
     if [[ -n "$rocm_archive" ]]; then
         rocm_archive="$(realpath -e "$rocm_archive")"
         [[ -f "$rocm_archive" ]] || die "ROCm archive must be a regular file"
@@ -128,8 +146,7 @@ checkout() {
     git -C "$dest" submodule update --init --recursive
 }
 if [[ -z "$rocm" ]]; then
-    echo "[0/7] Download and extract ROCm 7.13.0 (gfx101X-dgpu)"
-    archive_name=therock-dist-linux-gfx101X-dgpu-7.13.0.tar.gz
+    echo "[0/7] Download and extract ROCm 7.13.0 ($gpu_arch: $archive_name)"
     if [[ -n "$rocm_archive" ]]; then
         archive="$rocm_archive"
         echo "Using verified local ROCm archive"
@@ -154,16 +171,21 @@ if [[ -z "$rocm" ]]; then
 fi
 export ROCM_PATH="$rocm" HIP_PATH="$rocm"
 export PATH="$rocm/bin:$PATH"
-echo "[1/7] Prepare build or verify binary bundle"
+printf "gpu_arch=%s\nrocm_sdk=%s\n" "$gpu_arch" "$rocm" > "$prefix/logs/gpu-profile.txt"
+echo "[1/7] Prepare build or verify binary bundle ($gpu_arch)"
 if [[ -z "$bundle" ]]; then
-    "$rocm/bin/hipcc" --offload-arch=gfx1010 "$repo/tools/zluda/hip_arch.cpp" -o "$prefix/inference/hip_arch"
+    "$rocm/bin/hipcc" --offload-arch="$gpu_arch" "$repo/tools/zluda/hip_arch.cpp" -o "$prefix/inference/hip_arch"
 else
     python3 "$repo/tools/zluda/binary_bundle.py" extract "$bundle" "$prefix"
 fi
 if ((!build_only)); then
     env LD_LIBRARY_PATH="$rocm/lib" "$prefix/inference/hip_arch" | tee "$prefix/logs/hip-devices.tsv"
-    awk -F '\t' '$2=="gfx1010" || $2 ~ /^gfx1010:/ {found=1} END{exit !found}' "$prefix/logs/hip-devices.tsv" ||
-        die "this bootstrap is validated only for gfx1010"
+    awk -F '\t' -v arch="$gpu_arch" '$2==arch || index($2, arch ":")==1 {found=1} END{exit !found}' "$prefix/logs/hip-devices.tsv" ||
+        die "no visible HIP device matches $gpu_arch"
+    if [[ "$gpu_arch" == gfx1200 ]]; then
+        [[ "$(wc -l < "$prefix/logs/hip-devices.tsv")" == 1 ]] || die "gfx1200 test requires exactly one visible HIP GPU; select it with ROCR_VISIBLE_DEVICES or HIP_VISIBLE_DEVICES"
+        echo "WARNING: gfx1200 is experimental; successful installation is not full model validation."
+    fi
 fi
 echo "[2/7] Fetch pinned sources and ZLUDA binary"
 if [[ -z "$bundle" ]]; then
@@ -186,7 +208,7 @@ echo "[3/7] Prepare patched ZLUDA BLAS and shims"
 if [[ -z "$bundle" ]]; then
 python3 "$repo/tools/zluda/patch_zluda_sgeam.py" "$prefix/src/zluda"
 (cd "$prefix/src/zluda"; RUSTFLAGS="-L native=$rocm/lib" cargo build --release --locked -p zluda_blas)
-"$rocm/bin/hipcc" --offload-arch=gfx1010 -shared -fPIC -O2 "$repo/tools/zluda/zluda_arch_fix.cpp" -o "$prefix/inference/libzluda_arch_fix.so" -ldl
+"$rocm/bin/hipcc" --offload-arch="$gpu_arch" -shared -fPIC -O2 "$repo/tools/zluda/zluda_arch_fix.cpp" -o "$prefix/inference/libzluda_arch_fix.so" -ldl
 cc -shared -fPIC -O2 "$repo/tools/zluda/host_callback_fix.c" -o "$prefix/inference/libzluda_host_fix.so" -ldl
 cp "$prefix/src/zluda/target/release/libcublas.so" "$prefix/inference/libcublas.so"
 fi
@@ -276,6 +298,13 @@ PY
     echo '#!/usr/bin/env bash'
     echo 'set -euo pipefail'
     echo 'unset LD_PRELOAD LD_LIBRARY_PATH'
+    if [[ "$gpu_arch" == gfx1200 ]]; then
+        echo 'unset HSA_OVERRIDE_GFX_VERSION'
+        # Keep the same visibility masks as the hardware smoke test.
+        for var in ROCR_VISIBLE_DEVICES HIP_VISIBLE_DEVICES CUDA_VISIBLE_DEVICES GPU_DEVICE_ORDINAL; do
+            if [[ -v "$var" ]]; then printf 'export %s=%q\n' "$var" "${!var}"; else printf 'unset %s\n' "$var"; fi
+        done
+    fi
     printf 'export ROCM_PATH=%q HIP_PATH=%q\n' "$rocm" "$rocm"
     printf 'export ZLUDA_PATCHED_LIBS=%q\n' "$libs"
     printf 'export ZLUDA_ARCH_FIX=%q ZLUDA_HOST_FIX=%q\n' "$prefix/inference/libzluda_arch_fix.so" "$prefix/inference/libzluda_host_fix.so"
