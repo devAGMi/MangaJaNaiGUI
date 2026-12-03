@@ -3,8 +3,9 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")" && pwd)"
 if [[ $# == 1 && ( "$1" == --help || "$1" == -h ) ]]; then
-    echo "Usage: bash install.sh --prefix NEW_DIR [--rocm DIR | --rocm-archive FILE] [--models-dir DIR] [--register-desktop]"
-    echo "Experimental gfx1010 Linux x86-64 candidate; compiler-free install, runtime dependencies still required."
+    echo "Usage: bash install.sh --prefix NEW_DIR [--gpu-arch gfx1010|gfx1200] [--rocm DIR | --rocm-archive FILE] [--models-dir DIR] [--register-desktop]"
+    echo "Linux x86-64 candidate: gfx1010 validated; gfx1200 opt-in and unvalidated. Compiler-free install, runtime dependencies still required."
+    echo "For gfx1200 supply a trusted ROCm 7.13.0 gfx120X SDK (--rocm DIR) or independently verified --rocm-sha256 HASH."
     echo "Only run artifacts from a trusted workflow; a matching SHA-256 is not a signature."
     exit 0
 fi
