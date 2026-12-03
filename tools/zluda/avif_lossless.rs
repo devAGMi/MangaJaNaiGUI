@@ -110,7 +110,7 @@ mod avif_lossless {
                     check(av::avifDecoderReadMemory(decoder.0, decoded.0, encoded.as_ptr(), encoded.len()), "decode").unwrap();
                     assert_eq!(((*decoded.0).width, (*decoded.0).height, (*decoded.0).depth), (w,h,8));
                     assert_eq!((*decoded.0).yuvFormat, av::AVIF_PIXEL_FORMAT_YUV444);
-                    assert_eq!((*decoded.0).matrixCoefficients, av::AVIF_MATRIX_COEFFICIENTS_IDENTITY as _);
+                    assert_eq!((*decoded.0).matrixCoefficients as u32, av::AVIF_MATRIX_COEFFICIENTS_IDENTITY as u32);
                     assert_eq!((*decoded.0).yuvRange, av::AVIF_RANGE_FULL);
                     let mut got = vec![0u8; expected.len()];
                     let mut rgb = MaybeUninit::<av::avifRGBImage>::uninit();
