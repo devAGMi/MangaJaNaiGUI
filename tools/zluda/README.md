@@ -991,3 +991,23 @@ patches and lockfiles, normalized CLI path and our project source archive.
 The staged candidate includes these records; no complete corresponding
 source claim. Release procedure added; unresolved upstream permissions
 and inventory review still required. New CI execution pending. Main intact.
+
+## Restore JPEG XL output and implement true lossless AVIF
+
+User reports JPEG XL output fails on the previously validated binary because
+bootstrap used --no-default-features; other output formats work. Enable the
+pinned CLI's vendored jxl feature. AVIF lossy remains ravif/rav1e unchanged;
+new lossless path uses libavif-sys 0.17.0 + codec-aom, static native build,
+full range identity matrix 4:4:4, 8-bit, lossless color and alpha, no alpha
+premultiplication. Gray/gray-alpha expand to RGB/RGBA. The GUI exposes its
+existing saved UseLosslessCompression setting for AVIF, hides quality in
+lossless mode; existing true flag now affects AVIF. CLI --lossless/config
+help updated. CI adds CMake/NASM prerequisites and runs encoder tests,
+including exact decode comparison (odd dimensions, gray/GA/RGB/RGBA,
+transparent pixels) plus existing JXL tests and GUI OutputFormatTests.
+No GPU needed for these codec tests. New source/codec build pending CI.
+Previous release-preparation CI run 47163753146 passed inventory, recipe
+and candidate upload; 867 conservative dependency rows, 518 UNKNOWN
+metadata rows (not necessarily linked). No release clearance implied.
+New codec dependencies must be included in subsequent license inventory.
+No main changes.

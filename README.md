@@ -36,7 +36,7 @@ The installer builds the GUI, patched MangaJaNaiCLI, native ZLUDA backend and re
 - Git, Bash, curl, GNU coreutils, tar, gzip, unzip and 7-Zip (7zz or 7z for model downloads).
 - Python 3 with venv and pip support.
 - A recent Rust toolchain (Cargo and rustc; the CLI uses Rust edition 2024).
-- C/C++ build toolchain (cc, g++, C++17 or newer), pkg-config, protoc and the matching Protobuf C++ development library. Upstream dependencies may also need standard native build tools such as make and CMake.
+- C/C++ build toolchain (cc, g++, C++17 or newer), pkg-config, protoc and the matching Protobuf C++ development library. Upstream dependencies may also need standard native build tools such as make, CMake and NASM (CMake and NASM are required for the codec build).
 - [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (not only the runtime).
 - Normal desktop runtime dependencies for Avalonia/.NET, internet access and substantial free disk space for ROCm, model archives, build trees and caches. Plan for tens of GB; the full build is not a small download.
 
@@ -118,7 +118,7 @@ Suggested initial tiles for the tested 8 GB RX 5700 XT (not universal VRAM limit
 | DAT2 FP32 | 256 |
 | HAT FP32 | 128 |
 
-Reduce the tile if memory allocation fails. The CLI is built without its optional JPEG XL feature; JXL output is unavailable in this build. PNG is recommended for initial validation. Use a single inference stream.
+Reduce the tile if memory allocation fails. JPEG XL is built with its vendored encoder (lossy and lossless). AVIF offers a separate lossless setting using libavif/AOM with full-range identity 4:4:4 and lossless alpha; quality 100 in the ordinary AVIF lossy mode is not the same thing. The new codec build and tests are pending CI validation. PNG remains useful as a reference for initial validation. Use a single inference stream.
 
 The **Show ZLUDA debug messages** checkbox controls routine architecture and host callback diagnostics. Errors, model rewrite summaries and progress remain visible. MIOpen may warn about missing gfx1010 FindDb or CK libraries; these warnings did not prevent the tested inference, but do not hide new errors or assume every model works.
 

@@ -3299,7 +3299,7 @@ namespace MangaJaNaiConverterGui.ViewModels
 
         public string ImageFormat => WebpSelected ? "webp" : PngSelected ? "png" : AvifSelected ? "avif" : JxlSelected ? "jxl" : "jpg";
 
-        public bool ShowUseLosslessCompression => WebpSelected || JxlSelected;
+        public bool ShowUseLosslessCompression => WebpSelected || JxlSelected || AvifSelected;
 
         private bool _useLosslessCompression = false;
         [DataMember]
@@ -3313,7 +3313,7 @@ namespace MangaJaNaiConverterGui.ViewModels
             }
         }
 
-        public bool ShowLossyCompressionQuality => JpegSelected || ((WebpSelected || JxlSelected) && !UseLosslessCompression) || AvifSelected;
+        public bool ShowLossyCompressionQuality => JpegSelected || ((WebpSelected || JxlSelected || AvifSelected) && !UseLosslessCompression);
 
         // JPEG XL's lossy setting is the quality or its own distance (cjxl's -d), picked beside the box.
         public bool ShowJxlQualityMode => JxlSelected && !UseLosslessCompression;

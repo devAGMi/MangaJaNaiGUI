@@ -92,3 +92,14 @@ revisions, applied patches and locks. This is not complete Corresponding
 Source; dependency sources and permission review remain open. See
 [RELEASE.md](RELEASE.md). CI-generated inventory is not a legal judgment.
 No release is automatically published and no third-party license changed.
+
+## Codec additions
+
+The release-preparation CI run 47163753146 passed, including inventory and
+source recipe. 867 rows, 518 UNKNOWN license metadata entries in the
+conservative lockfile/restore inventory; not an exact linked dependency
+list. JPEG XL vendored build is enabled; true lossless AVIF uses libavif-sys
+0.17.0 and codec-aom. Review the resolved new native codec sources, their
+licenses/notices (including AOM patent license and vendored JPEG XL and
+transitive native dependencies) and applicable source obligations before
+release. New CI validation pending. Existing permissions questions remain.

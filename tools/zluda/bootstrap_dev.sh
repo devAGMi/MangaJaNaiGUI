@@ -65,7 +65,7 @@ if [[ -n "$bundle" ]]; then
     printf '%s  %s\n' "$bundle_sha" "$bundle" | sha256sum -c --status || die "bundle checksum mismatch"
 else
     [[ -z "$bundle_sha" ]] || die "--bundle-sha256 requires --bundle"
-    for tool in git cargo rustc cc g++ protoc pkg-config dotnet; do
+    for tool in git cargo rustc cc g++ protoc pkg-config dotnet cmake nasm; do
         command -v "$tool" >/dev/null || die "missing build tool: $tool"
     done
     dotnet --list-sdks | grep -q '^10\.' || die ".NET SDK 10 required"
@@ -220,8 +220,13 @@ echo "[5/7] Prepare native backend, CLI and self-contained GUI"
 if [[ -z "$bundle" ]]; then
 bash "$repo/tools/zluda/build_native.sh" "$prefix/src/onnx/onnx/onnx.proto"
 python3 "$repo/tools/zluda/patch_cli.py" "$prefix/src/cli" "$prefix/src/yosh"
-# Path dependency patch changes Cargo.lock; no --locked on this first resolution.
-(cd "$prefix/src/cli"; cargo build --release --no-default-features --bin mangajanai_upscale)
+# Path and codec dependency patches change Cargo.lock; first resolution is unlocked.
+# JXL is vendored; libavif-sys uses the AOM codec, not system libavif.
+(cd "$prefix/src/cli"; cargo build --release --no-default-features --features jxl --bin mangajanai_upscale)
+if ((build_only)); then
+    (cd "$prefix/src/cli"; cargo test --release --locked --no-default-features --features jxl --lib encode::)
+    echo "status=encoder_tests_passed"
+fi
 cp "$prefix/src/cli/target/release/mangajanai_upscale" "$prefix/inference/"
 dotnet publish "$repo/MangaJaNaiConverterGui/MangaJaNaiConverterGui.csproj" -c Release -r linux-x64 --self-contained true -o "$prefix/app"
 fi

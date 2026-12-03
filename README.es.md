@@ -36,7 +36,7 @@ El instalador compila la GUI, MangaJaNaiCLI parcheado, el backend nativo ZLUDA y
 - Git, Bash, curl, GNU coreutils, tar, gzip, unzip y 7-Zip (7zz o 7z para descargar los modelos).
 - Python 3 con soporte de venv y pip.
 - Toolchain reciente de Rust (Cargo y rustc; el CLI utiliza la edición 2024).
-- Herramientas de compilación C/C++ (cc, g++, C++17 o posterior), pkg-config, protoc y la biblioteca de desarrollo C++ de Protobuf correspondiente. Algunas dependencias upstream pueden necesitar make y CMake.
+- Herramientas de compilación C/C++ (cc, g++, C++17 o posterior), pkg-config, protoc y la biblioteca de desarrollo C++ de Protobuf correspondiente. Algunas dependencias upstream pueden necesitar make; CMake y NASM son obligatorios para los codecs.
 - [SDK de .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0), no solamente el runtime.
 - Dependencias de escritorio habituales de Avalonia/.NET, conexión a Internet y espacio libre suficiente para ROCm, modelos, árboles de compilación y cachés. Reserva varias decenas de GB; la descarga completa es considerable.
 
@@ -118,7 +118,7 @@ Tiles iniciales sugeridos para la RX 5700 XT de 8 GB probada (no son límites un
 | DAT2 FP32 | 256 |
 | HAT FP32 | 128 |
 
-Reduce el tile si falla la reserva de memoria. El CLI se compila sin la función opcional JPEG XL, por lo que la salida JXL no está disponible. Se recomienda PNG para las primeras pruebas. Utiliza un único stream de inferencia.
+Reduce el tile si falla la reserva de memoria. JPEG XL se compila con su encoder integrado (con y sin pérdidas). AVIF ofrece un modo sin pérdidas independiente mediante libavif/AOM, con rango completo, matriz identidad, muestreo 4:4:4 y alfa sin pérdidas; calidad 100 en el modo AVIF con pérdidas no equivale a este modo. La nueva compilación y las pruebas de codecs quedan pendientes de CI. PNG sirve como referencia para las primeras pruebas. Utiliza un único stream de inferencia.
 
 La casilla **Show ZLUDA debug messages** controla los mensajes informativos de los parches de arquitectura y callbacks. Los errores, resúmenes de transformación de modelos y progreso permanecen visibles. MIOpen puede advertir que faltan bibliotecas CK o bases FindDb de gfx1010; estas advertencias no impidieron las pruebas realizadas, pero no ocultes errores nuevos ni presupongas que cualquier modelo funcionará.
 

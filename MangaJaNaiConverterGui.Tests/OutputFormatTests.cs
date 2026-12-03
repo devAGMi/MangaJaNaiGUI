@@ -25,7 +25,31 @@ namespace MangaJaNaiConverterGui.Tests
             w.SetAvifSelected();
             Assert.False(w.JxlSelected);
             Assert.Equal("avif", w.ImageFormat);
-            Assert.False(w.ShowUseLosslessCompression);
+            Assert.True(w.ShowUseLosslessCompression);
+            Assert.False(w.ShowLossyCompressionQuality);
+        }
+
+        [Fact]
+        public void AvifOffersTrueLosslessAndPersistsSelection()
+        {
+            var w = new UpscaleWorkflow();
+            w.SetAvifSelected();
+            Assert.Equal("avif", w.ImageFormat);
+            Assert.True(w.ShowUseLosslessCompression);
+            Assert.True(w.ShowQualityValue);
+            Assert.False(w.ShowJxlQualityMode);
+            w.UseLosslessCompression = true;
+            Assert.False(w.ShowLossyCompressionQuality || w.ShowQualityValue || w.ShowJxlDistanceValue);
+            Assert.Equal("AVIF lossless", w.OutputSummary);
+            var json = JsonConvert.SerializeObject(w, NewtonsoftJsonSuspensionDriver.Settings);
+            var back = (UpscaleWorkflow)JsonConvert.DeserializeObject(json, NewtonsoftJsonSuspensionDriver.Settings)!;
+            Assert.True(back.AvifSelected && back.UseLosslessCompression);
+            Assert.False(back.ShowQualityValue);
+            back.UseLosslessCompression = false;
+            Assert.True(back.ShowQualityValue);
+            back.SetJpegSelected();
+            Assert.False(back.ShowUseLosslessCompression);
+            Assert.True(back.ShowQualityValue);
         }
 
         // The CLI picks the format from these flags in the saved state, so JxlSelected must round-trip;

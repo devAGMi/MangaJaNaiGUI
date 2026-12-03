@@ -36,6 +36,23 @@ patch(cli / "Cargo.toml", [
     ('yosh-image = { git = "https://github.com/the-database/yosh", rev = "1c4e80e5f15548c49da5426da0556a02fda10c03", features = ["aji"] }',
      'yosh-image = { path = '+__import__("json").dumps(str(yosh / "crates/yosh-image"))+', features = ["aji"] }'),
 ])
+# Add true AVIF lossless through statically built libavif + AOM; preserve ravif lossy.
+# Insert code into tracked encode.rs so the applied source patch includes it.
+avif_module = (Path(__file__).resolve().parent / "avif_lossless.rs").read_text()
+# Add the new dependency to the already staged Cargo.toml change.
+manifest = cli / "Cargo.toml"
+anchor = 'ravif = { version = "0.13.0", default-features = false, features = ["threading"] }'
+if changes[manifest].count(anchor) != 1:
+    raise RuntimeError("unexpected ravif dependency")
+changes[manifest] = changes[manifest].replace(anchor, anchor + '\nlibavif-sys = { version = "=0.17.0", default-features = false, features = ["codec-aom"] }', 1)
+patch(cli / "src/encode.rs", [
+    ("//! Output encoding: WebP and JPEG XL (lossy or lossless), PNG, JPEG and AVIF,", "//! Output encoding: WebP, JPEG XL and AVIF (lossy or lossless), PNG and JPEG,"),
+    ("        Format::Avif => avif(img, quality),", "        Format::Avif if lossless => avif_lossless::encode(img),\n        Format::Avif => avif(img, quality),"),
+    ("/// The largest JPEG XL distance libjxl takes", avif_module + "\n/// The largest JPEG XL distance libjxl takes"),
+])
+patch(cli / "src/config.rs", [
+    ("; Lossless webp or jxl (yes or no).", "; Lossless webp, avif or jxl (yes or no)."),
+])
 patch(cli / "src/upscaler.rs", [
     ("    TensorRtRtx,\n}", "    TensorRtRtx,\n    Zluda,\n}"),
     ("            BackendChoice::TensorRtRtx => &[Backend::TensorRtRtx, Backend::TensorRt],",
@@ -63,6 +80,7 @@ patch(cli / "src/precision.rs", [
     ("    use Precision::*;\n    if !backend.is_cuda() {", '    use Precision::*;\n    if backend == Backend::Zluda {\n        return (precision == Bf16).then(|| "Experimental ZLUDA backend: use FP16 or FP32 models; BF16 not validated.".into());\n    }\n    if !backend.is_cuda() {'),
 ])
 patch(cli / "src/cli.rs", [
+    ("--lossless                lossless webp or jxl", "--lossless                lossless webp, avif or jxl"),
     ("auto (default) | tensorrt | directml | tensorrt-rtx", "auto (default) | tensorrt | directml | tensorrt-rtx | zluda (Linux experimental)"),
     ("        Some(BackendChoice::TensorRtRtx) => Backend::TensorRtRtx,", "        Some(BackendChoice::TensorRtRtx) => Backend::TensorRtRtx,\n        Some(BackendChoice::Zluda) => Backend::Zluda,"),
     ("    let aji = upscaler::load_aji(aji_dir).map_err", "    let aji = upscaler::load_aji_choice(aji_dir, backend).map_err"),

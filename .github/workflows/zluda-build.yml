@@ -6,6 +6,7 @@ on:
     paths:
       - 'tools/zluda/**'
       - 'MangaJaNaiConverterGui/**'
+      - 'MangaJaNaiConverterGui.Tests/**'
       - '.github/workflows/zluda-build.yml'
   workflow_dispatch:
 
@@ -53,7 +54,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential clang cmake ninja-build pkg-config \
-            protobuf-compiler libprotobuf-dev libssl-dev \
+            protobuf-compiler libprotobuf-dev libssl-dev nasm \
             python3 python3-venv python3-pip curl ca-certificates \
             git unzip binutils file
           rustup toolchain install 1.100.1 --profile minimal
@@ -85,6 +86,9 @@ jobs:
             pkg-config --modversion protobuf
           } > "$CI_REPORT/build-environment.txt"
 
+      - name: Test GUI output-format settings
+        run: dotnet test MangaJaNaiConverterGui.Tests/MangaJaNaiConverterGui.Tests.csproj -c Release --filter FullyQualifiedName~OutputFormatTests
+
       - name: Build pinned static Protobuf SDK
         run: |
           bash tools/zluda/build_protobuf_static.sh "$RUNNER_TEMP/zluda-protobuf"
@@ -99,7 +103,7 @@ jobs:
         run: |
           set -euo pipefail
           bash tools/zluda/bootstrap_dev.sh --prefix "$CI_PREFIX" --build-only
-          echo 'status=bootstrap_build_only_passed' > "$CI_REPORT/build-status.txt"
+          printf '%s\n' status=bootstrap_build_only_passed status=encoder_tests_passed status=gui_output_format_tests_passed > "$CI_REPORT/build-status.txt"
 
       - name: Verify native loader portability (no GPU)
         run: |
