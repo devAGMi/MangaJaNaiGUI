@@ -172,6 +172,8 @@ MangaJaNai GUI (antes MangaJaNaiConverterGui) utiliza [animejanai-inference](htt
 - [traiNNer-redux](https://github.com/the-database/traiNNer-redux): entrenamiento de modelos.
 - [chaiNNer](https://github.com/chaiNNer-org/chaiNNer): herramienta de reescalado mediante IA; el proyecto original 1.x utilizó una variante de su backend.
 
+Consulta [RELEASE.md](tools/zluda/RELEASE.md) para la preparación de la primera publicación. CI recopila metadatos de dependencias, avisos y una receta del código fuente; todavía debe revisarse el código fuente correspondiente completo.
+
 ## Licencia y agradecimientos
 
 El proyecto conserva la [licencia GNU GPL v3](LICENSE) y los créditos del autor original. Las dependencias y los modelos externos tienen sus propias licencias y condiciones de distribución. La [revisión de redistribución](tools/zluda/DISTRIBUTION.md) de paquetes binarios para ZLUDA sigue pendiente: necesitamos aclarar los permisos de dos dependencias compiladas. Gracias a los proyectos upstream, ZLUDA, ROCm y ONNX Runtime.

@@ -211,8 +211,8 @@ chmod u+rx "$ORT_LIB"/lib*.so*
 [[ -e "$ORT_LIB/libonnxruntime.so.1" ]] || ln -s libonnxruntime.so "$ORT_LIB/libonnxruntime.so.1"
 python3 -m venv "$prefix/runtime/cuda-venv"
 py="$prefix/runtime/cuda-venv/bin/python"
-"$py" -m pip install --only-binary=:all: --no-deps --index-url https://pypi.org/simple \
-    nvidia-cuda-runtime-cu12==12.4.127 nvidia-curand-cu12==10.3.5.147 nvidia-cuda-nvrtc-cu12==12.4.127
+"$py" -m pip --isolated install --only-binary=:all: --no-deps --require-hashes --index-url https://pypi.org/simple \
+    -r "$repo/tools/zluda/cuda-linux-x64.lock"
 cuda="$("$py" -c 'import nvidia.cuda_runtime, nvidia.curand, nvidia.cuda_nvrtc; print(":".join(list(m.__path__)[0]+"/lib" for m in (nvidia.cuda_runtime,nvidia.curand,nvidia.cuda_nvrtc)))')"
 libs="$zluda:$rocm/lib:$cuda:$ORT_LIB"
 export AJI_SRC="$prefix/src/aji" AJI_BUILD_DIR="$prefix/inference"

@@ -977,3 +977,17 @@ Prefer one generic Linux x86-64 candidate for now, with distro-specific
 packaging/ABI profiles only where needed. Keep GPLv3 and upstream notices;
 remaining permission, complete corresponding-source and dependency review
 are not resolved by this technical result. No release or main change.
+
+## Release preparation: pinned CUDA wheels and build inventory
+
+Pinned three exact Linux x86_64 wheels from PyPI release file hashes,
+without changing versions. Rust compiler pinned to 1.100.1 observed in
+successful static Protobuf build; .NET SDK still 10.x and Ubuntu packages
+not exact-version pinned. New dependency_inventory.py reads Rust lockfiles
+and NuGet assets after build, captures discovered notices, marks UNKNOWN
+metadata; lockfile entries can include non-linked optional dependencies.
+collect_source_recipe.sh records exact upstream refs/submodules, tracked
+patches and lockfiles, normalized CLI path and our project source archive.
+The staged candidate includes these records; no complete corresponding
+source claim. Release procedure added; unresolved upstream permissions
+and inventory review still required. New CI execution pending. Main intact.

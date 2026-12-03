@@ -204,6 +204,8 @@ The upscaling backend, `inference\mangajanai_upscale.exe` (`inference/mangajanai
 ### Acknowledgments 
 - [chaiNNer](https://github.com/chaiNNer-org/chaiNNer): General purpose tool for AI upscaling. MangaJaNai GUI 1.x used a modified version of its backend for running upscaling models.
 
+For release preparation and exact build provenance, see [RELEASE.md](tools/zluda/RELEASE.md). CI collects dependency metadata, notices and a source recipe; complete corresponding-source review is still required.
+
 ## License and acknowledgments
 
 This fork retains the [GNU GPL v3 license](LICENSE) and upstream credits. Third-party dependencies and model packs have their own licenses and distribution terms. Public ZLUDA binary redistribution remains under [license review](tools/zluda/DISTRIBUTION.md); upstream permissions for two compiled dependencies need clarification. Thanks to the upstream projects, ZLUDA, ROCm and ONNX Runtime.

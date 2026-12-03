@@ -80,3 +80,15 @@ opt-in artifact upload. Tester confirms operation on CachyOS/RX5700XT.
 Other distribution versions, additional GPUs, complete dependency/source
 inventory and upstream permission review remain open. This is not a
 release clearance. No license changes.
+
+## Release preparation automation
+
+CI now pins the exact Linux x86_64 CUDA wheels by PyPI SHA-256, pins
+Rust 1.100.1 (observed successful build), collects resolved Rust lockfile
+and NuGet restore metadata, copies identified license/notice files and
+records unknown declarations for review. It generates a source recipe
+with the project source archive, exact upstream revisions, submodule
+revisions, applied patches and locks. This is not complete Corresponding
+Source; dependency sources and permission review remain open. See
+[RELEASE.md](RELEASE.md). CI-generated inventory is not a legal judgment.
+No release is automatically published and no third-party license changed.
