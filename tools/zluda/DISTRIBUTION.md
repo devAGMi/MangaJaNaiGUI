@@ -72,3 +72,11 @@ its notice. Build recipe is build_protobuf_static.sh. Matching protoc and
 headers come from the same source. Record the dependency as part of the
 applicable corresponding-source/notice inventory. This does not clear the
 existing distribution review. Hardware portability remains to be tested.
+
+## Static candidate hardware-host result
+
+Run 46571946414 succeeded, including the static Protobuf loader gate and
+opt-in artifact upload. Tester confirms operation on CachyOS/RX5700XT.
+Other distribution versions, additional GPUs, complete dependency/source
+inventory and upstream permission review remain open. This is not a
+release clearance. No license changes.

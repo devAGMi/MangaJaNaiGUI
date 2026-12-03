@@ -963,3 +963,17 @@ identified SONAME dependency by design, not a general distro ABI guarantee.
 Arch/Ubuntu/Debian/Fedora package formats and separate builds can follow
 if real ABI differences remain. No release or main changes. CI and host
 retest pending.
+
+## Static Protobuf candidate validated on CachyOS
+
+GitHub Actions run [46571946414](https://github.com/devAGMi/MangaJaNaiGUI/actions/runs/46571946414)
+(dbf31c0) succeeded: pinned PIC Protobuf build, native loader check,
+archive roundtrip, ELF report, staging and opt-in candidate upload.
+Candidate artifact size 56342728 bytes (outer Actions ZIP). Tester reports
+that the replacement Ubuntu-built candidate works on the RX5700XT/CachyOS
+host. This confirms the tested cross-distribution installation and use;
+no new numerical model tests or other distro/GPU compatibility inferred.
+Prefer one generic Linux x86-64 candidate for now, with distro-specific
+packaging/ABI profiles only where needed. Keep GPLv3 and upstream notices;
+remaining permission, complete corresponding-source and dependency review
+are not resolved by this technical result. No release or main change.
