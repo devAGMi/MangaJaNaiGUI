@@ -1011,3 +1011,52 @@ and candidate upload; 867 conservative dependency rows, 518 UNKNOWN
 metadata rows (not necessarily linked). No release clearance implied.
 New codec dependencies must be included in subsequent license inventory.
 No main changes.
+
+
+## Experimental second GPU profile: Radeon RX 9060 XT (gfx1200)
+
+RDNA4 is supported by AMD ROCm 7.13.0, but has not yet passed this
+project's hardware inference tests. Keep the validated gfx1010 installation
+and install into a new prefix. The default profile and archive pin are
+unchanged. No driver install or architecture override is performed.
+
+Use the latest successful CI candidate (same host-side CLI, GUI, native
+backend and ZLUDA patches; compatibility with RDNA4 still needs testing).
+The official ROCm archive is:
+https://repo.amd.com/rocm/tarball/therock-dist-linux-gfx120X-all-7.13.0.tar.gz
+
+For an existing trusted ROCm 7.13.0 gfx120X SDK, from the extracted candidate:
+
+~~~bash
+bash install.sh --gpu-arch gfx1200 \
+    --rocm /path/to/rocm-7.13.0-gfx120X \
+    --prefix "$HOME/.local/share/mangajanai-zluda-gfx1200"
+~~~
+
+Alternatively use --rocm-sha256 HASH with an independently verified SHA-256
+of the exact official archive (and optionally --rocm-archive FILE to reuse a
+local copy). The installer downloads the correct archive when no local copy
+is specified. No project hash has yet been verified for RDNA4; never substitute
+a fabricated hash or treat a self-computed hash as independent authenticity
+verification. Source builds accept the same profile flags.
+
+For a mixed iGPU/dGPU machine, enumerate with rocminfo first and select just
+the RX 9060 XT with ROCR_VISIBLE_DEVICES (prefer the GPU UUID) or
+HIP_VISIBLE_DEVICES before invoking the installer. The experimental profile
+requires exactly one visible HIP device, checks its real architecture and
+preserves the visibility settings in launch.sh. Do not set
+HSA_OVERRIDE_GFX_VERSION. The gfx1010-specific architecture shim remains
+restricted to the original RDNA1 case; do not spoof RDNA4 as RDNA1.
+
+First hardware test:
+- Preserve logs/gpu-profile.txt, logs/hip-devices.tsv, logs/devices.json,
+  logs/smoke.log, the CI commit and distribution/kernel version.
+- Require successful HIP gfx1200 detection, ZLUDA device enumeration and
+  the existing ESRGAN multi-tile smoke before running the GUI.
+- Launch with launch.sh, test MangaJaNai V1 FP16 then IllustrationJaNai V3
+  FP16 and FP32 at tile 256 and one stream. Compare representative images
+  to known-good output, check finite values, seams, colors, VRAM and timing.
+- Use profiling when checking CUDA provider placement; successful output
+  alone does not prove every ONNX node executed on the GPU.
+- Keep release claims limited to actually validated GPUs and distributions.
+  CI still builds with the existing gfx1010 reference profile, without GPU.
